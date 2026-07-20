@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from random import Random
 
@@ -11,6 +12,8 @@ from .parsing import extract_choice, extract_utterance
 from .population import Agent
 from .world import Episode
 
+
+logger = logging.getLogger("langsim.policies")
 
 SPEAKER_MAX_TOKENS = 128
 LISTENER_MAX_TOKENS = 96
@@ -78,7 +81,8 @@ class SpeakerPolicy:
                 response = self.client.complete(messages, model, SPEAKER_MAX_TOKENS)
             except BudgetExhausted:
                 raise
-            except OpenRouterError:
+            except OpenRouterError as error:
+                logger.warning("speaker call failed for %s: %s", model, error)
                 return UtteranceDecision(None, False, "model_error", True, retries)
             candidate = extract_utterance(
                 response, self.validator.tokens, self.validator.max_tokens
@@ -132,7 +136,8 @@ class ListenerPolicy:
                 response = self.client.complete(messages, model, LISTENER_MAX_TOKENS)
             except BudgetExhausted:
                 raise
-            except OpenRouterError:
+            except OpenRouterError as error:
+                logger.warning("listener call failed for %s: %s", model, error)
                 return ChoiceDecision(None, False, True, retries)
             choice = extract_choice(response, count)
             if choice is not None:

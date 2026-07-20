@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from pathlib import Path
 from random import Random
 from typing import Any
@@ -19,9 +20,23 @@ from .report import write_report
 from .world import World
 
 
+logger = logging.getLogger("langsim.scheduler")
+
 FEED_LIMIT = 6
 
 CHECKPOINT_NAME = "checkpoint.json"
+
+
+class ChannelSaturated(RuntimeError):
+    """Every model in the pool has been failing back-to-back.
+
+    A transient 429 is retried by the OpenRouter client's own backoff; if
+    channel errors keep coming after that, the cause is almost always a
+    daily free-tier quota, which retrying cannot fix within a session. This
+    stops the run instead of silently spending the rest of the episode
+    budget on backoff delays that produce no data (as happened in a run
+    where 216 of 360 episodes were burned this way after quota exhaustion).
+    """
 
 
 class SimulationRunner:
@@ -48,6 +63,10 @@ class SimulationRunner:
         # Maps a published OASIS post to its cultural example so that feed
         # exposure can turn recommendations into observed evidence.
         self._post_examples: dict[int, Example] = {}
+        self._consecutive_channel_errors = 0
+        # Every pool model would need to have just failed, twice over, before
+        # this trips; an occasional bad episode must not stop a healthy run.
+        self._channel_error_limit = max(6, 3 * len(model_pool))
 
     # -- resume ------------------------------------------------------------
 
@@ -79,13 +98,18 @@ class SimulationRunner:
         )
         await social.start(self.population.social_edges())
         stopped = False
+        stop_reason: str | None = None
         try:
             for epoch in range(self.start_epoch, self.config.epochs):
                 for _ in range(self.config.episodes_per_epoch):
                     try:
                         await self._run_episode(epoch, social)
                     except BudgetExhausted:
-                        stopped = True
+                        stopped, stop_reason = True, "budget_exhausted"
+                        break
+                    except ChannelSaturated as error:
+                        logger.error("%s", error)
+                        stopped, stop_reason = True, "channel_saturated"
                         break
                 self._diffuse_feeds(social)
                 ecology = self.world.advance_epoch(epoch)
@@ -100,6 +124,7 @@ class SimulationRunner:
             summary = self.metrics.write(self._config_record())
             write_report(self.run_directory, self.config, summary)
         summary["stopped_early"] = stopped
+        summary["stop_reason"] = stop_reason
         return summary
 
     async def _run_episode(self, epoch: int, social: OasisSocialLayer) -> None:
@@ -178,6 +203,26 @@ class SimulationRunner:
                 energy_delta_sender=round(energy_delta, 4),
             )
         )
+        listener_ran = decision.valid
+        self._track_channel_health(
+            speaker_failed=decision.channel_error,
+            listener_failed=listener_ran and not listener_valid,
+        )
+
+    def _track_channel_health(self, speaker_failed: bool, listener_failed: bool) -> None:
+        if speaker_failed or listener_failed:
+            self._consecutive_channel_errors += 1
+        else:
+            self._consecutive_channel_errors = 0
+        if self._consecutive_channel_errors >= self._channel_error_limit:
+            count = self._consecutive_channel_errors
+            raise ChannelSaturated(
+                f"{count} consecutive channel errors across the model pool "
+                f"{self.model_pool}; this is very likely a persistent daily "
+                "quota or outage rather than a transient rate limit, since "
+                "the client already retries transient 429s with backoff. "
+                "Stopping and checkpointing instead of burning the budget."
+            )
 
     def _diffuse_feeds(self, social: OasisSocialLayer) -> None:
         """Expose each agent to what OASIS's recommender shows it."""

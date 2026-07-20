@@ -149,7 +149,15 @@ def _command_models(args: argparse.Namespace) -> None:
 def _print_outcome(summary: dict[str, Any], calls: int, run_directory: Path) -> None:
     metrics = summary["metrics"]
     if summary.get("stopped_early"):
-        print("Budget exhausted; run checkpointed for `langsim resume`.")
+        reason = summary.get("stop_reason")
+        if reason == "channel_saturated":
+            print(
+                "Stopped: the model pool kept failing back to back (likely a "
+                "daily quota, not a transient rate limit). Checkpointed for "
+                "`langsim resume` once the quota resets."
+            )
+        else:
+            print("Budget exhausted; run checkpointed for `langsim resume`.")
     print(
         f"Interactions: {metrics['interactions']}  "
         f"clean-channel: {metrics['clean_channel_rate']}  "

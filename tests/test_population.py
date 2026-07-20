@@ -19,6 +19,16 @@ def _config(**overrides) -> RunConfig:
     return RunConfig(**overrides)
 
 
+def test_choose_pair_falls_back_when_there_is_no_other_community() -> None:
+    # communities=1 leaves cross_community_rate with nothing to cross into;
+    # this must fall back to a within-community pick rather than crash.
+    population = Population(_config(population_size=6, communities=1))
+    rng = Random(2)
+    for _ in range(50):
+        sender, listener = population.choose_pair(rng)
+        assert sender != listener
+
+
 def test_communities_are_balanced_and_pairs_respect_the_rate() -> None:
     population = Population(_config(population_size=12, communities=3))
     assert {agent.community for agent in population.agents.values()} == {0, 1, 2}

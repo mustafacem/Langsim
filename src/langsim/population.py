@@ -110,11 +110,15 @@ class Population:
     def choose_pair(self, rng: Random) -> tuple[int, int]:
         sender = rng.choice(tuple(self.agents))
         sender_group = self.agents[sender].community
-        if rng.random() < self.config.cross_community_rate:
-            candidates = [
-                agent_id for agent_id, agent in self.agents.items()
-                if agent.community != sender_group
-            ]
+        cross_community = [
+            agent_id for agent_id, agent in self.agents.items()
+            if agent.community != sender_group
+        ]
+        # With one community (or a fully connected run), there is no "other"
+        # community to cross into; fall back to within-community selection
+        # rather than crashing on an empty candidate list.
+        if cross_community and rng.random() < self.config.cross_community_rate:
+            candidates = cross_community
         else:
             candidates = [
                 agent_id for agent_id, agent in self.agents.items()
