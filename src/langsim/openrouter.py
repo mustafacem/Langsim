@@ -1,21 +1,34 @@
-"""Small OpenRouter client with live free-model selection."""
+"""OpenRouter client: free-model selection, capability-aware calls, backoff."""
 
 from __future__ import annotations
 
 import json
 import os
+import random
+import threading
+import time
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
-from typing import Any, Protocol, Sequence
+from typing import Any, Callable, Protocol, Sequence
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 
+_RETRYABLE_STATUSES = frozenset({429, 500, 502, 503, 504})
+
 
 class OpenRouterError(RuntimeError):
     """A request failed without exposing an authorization credential."""
+
+    def __init__(self, message: str, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+class BudgetExhausted(OpenRouterError):
+    """The configured per-run LLM call budget has been spent."""
 
 
 class ChatClient(Protocol):
@@ -32,11 +45,23 @@ class SelectedModel:
 
 
 class OpenRouterClient:
-    def __init__(self, api_key: str, base_url: str = OPENROUTER_BASE_URL) -> None:
+    def __init__(
+        self,
+        api_key: str,
+        base_url: str = OPENROUTER_BASE_URL,
+        max_attempts: int = 5,
+        sleeper: Callable[[float], None] = time.sleep,
+    ) -> None:
         if not api_key:
             raise ValueError("An OpenRouter API key is required")
         self._api_key = api_key
         self.base_url = base_url.rstrip("/")
+        self.max_attempts = max_attempts
+        self._sleeper = sleeper
+        self._catalog: list[dict[str, Any]] | None = None
+        self._budget: int | None = None
+        self._calls_made = 0
+        self._counter_lock = threading.Lock()
 
     @classmethod
     def from_environment(cls) -> "OpenRouterClient":
@@ -47,14 +72,29 @@ class OpenRouterClient:
             )
         return cls(api_key=api_key)
 
-    def list_models(self) -> list[dict[str, Any]]:
-        payload = self._request("/models", method="GET")
-        data = payload.get("data") if isinstance(payload, dict) else None
-        if not isinstance(data, list):
-            raise OpenRouterError("OpenRouter returned an invalid model catalog")
-        return [item for item in data if isinstance(item, dict)]
+    # -- budget -----------------------------------------------------------
 
-    def select_free_text_model(self) -> SelectedModel:
+    def set_budget(self, budget: int | None) -> None:
+        """Cap total chat calls for this client; None removes the cap."""
+        self._budget = budget if budget and budget > 0 else None
+
+    @property
+    def calls_made(self) -> int:
+        return self._calls_made
+
+    # -- catalog ----------------------------------------------------------
+
+    def list_models(self) -> list[dict[str, Any]]:
+        if self._catalog is None:
+            payload = self._request("/models", method="GET")
+            data = payload.get("data") if isinstance(payload, dict) else None
+            if not isinstance(data, list):
+                raise OpenRouterError("OpenRouter returned an invalid model catalog")
+            self._catalog = [item for item in data if isinstance(item, dict)]
+        return self._catalog
+
+    def free_text_candidates(self, limit: int = 8) -> list[SelectedModel]:
+        """Currently free plain-text chat models, largest context first."""
         candidates: list[SelectedModel] = []
         for item in self.list_models():
             model_id = item.get("id")
@@ -73,26 +113,54 @@ class OpenRouterClient:
                     continue
             context = item.get("context_length", 0)
             candidates.append(
-                SelectedModel(model_id=model_id, context_length=_as_int(context)))
-        if not candidates:
-            raise OpenRouterError("No currently free text model was found")
+                SelectedModel(model_id=model_id, context_length=_as_int(context))
+            )
         # A stable order makes a recorded experiment reproducible once the
         # catalog snapshot is saved, while preferring adequate context windows.
-        return sorted(candidates, key=lambda item: (-item.context_length, item.model_id))[0]
+        ranked = sorted(candidates, key=lambda item: (-item.context_length, item.model_id))
+        return ranked[:limit]
+
+    def select_free_text_model(self) -> SelectedModel:
+        candidates = self.free_text_candidates(limit=1)
+        if not candidates:
+            raise OpenRouterError("No currently free text model was found")
+        return candidates[0]
 
     def resolve_model(self, requested_model: str) -> str:
         if requested_model.strip().lower() != "auto":
             return requested_model
         return self.select_free_text_model().model_id
 
+    def supported_parameters(self, model_id: str) -> frozenset[str]:
+        for item in self.list_models():
+            if item.get("id") == model_id:
+                parameters = item.get("supported_parameters")
+                if isinstance(parameters, list):
+                    return frozenset(str(p) for p in parameters)
+                return frozenset()
+        return frozenset()
+
+    # -- chat -------------------------------------------------------------
+
     def complete(
         self, messages: Sequence[dict[str, str]], model: str, max_tokens: int
     ) -> str:
-        payload = self._request(
-            "/chat/completions",
-            method="POST",
-            body={"model": model, "messages": list(messages), "max_tokens": max_tokens, "temperature": 0.7},
-        )
+        self._spend_one_call()
+        body: dict[str, Any] = {
+            "model": model,
+            "messages": list(messages),
+            "max_tokens": max_tokens,
+            "temperature": 0.7,
+        }
+        supported = self.supported_parameters(model) if self._catalog else frozenset()
+        if "response_format" in supported or "structured_outputs" in supported:
+            body["response_format"] = {"type": "json_object"}
+        if "reasoning" in supported or "include_reasoning" in supported:
+            # Reasoning must be disabled, not merely hidden: with `exclude`
+            # the chain-of-thought still consumes the small answer budget and
+            # the reply truncates before the JSON appears.
+            body["reasoning"] = {"enabled": False}
+        payload = self._request("/chat/completions", method="POST", body=body)
         try:
             content = payload["choices"][0]["message"]["content"]
         except (KeyError, IndexError, TypeError) as error:
@@ -101,7 +169,34 @@ class OpenRouterClient:
             raise OpenRouterError("OpenRouter returned non-text completion content")
         return content
 
+    def _spend_one_call(self) -> None:
+        with self._counter_lock:
+            if self._budget is not None and self._calls_made >= self._budget:
+                raise BudgetExhausted(
+                    f"LLM call budget of {self._budget} calls is exhausted"
+                )
+            self._calls_made += 1
+
+    # -- transport --------------------------------------------------------
+
     def _request(
+        self, path: str, method: str, body: dict[str, Any] | None = None
+    ) -> Any:
+        last_error: OpenRouterError | None = None
+        for attempt in range(self.max_attempts):
+            try:
+                return self._request_once(path, method, body)
+            except OpenRouterError as error:
+                if error.status not in _RETRYABLE_STATUSES:
+                    raise
+                last_error = error
+                if attempt + 1 < self.max_attempts:
+                    delay = min(60.0, 2.0**attempt) * (0.5 + random.random())
+                    self._sleeper(delay)
+        assert last_error is not None
+        raise last_error
+
+    def _request_once(
         self, path: str, method: str, body: dict[str, Any] | None = None
     ) -> Any:
         request_body = json.dumps(body).encode("utf-8") if body is not None else None
@@ -112,15 +207,15 @@ class OpenRouterClient:
             headers={
                 "Authorization": f"Bearer {self._api_key}",
                 "Content-Type": "application/json",
-                "User-Agent": "langsim/0.1",
+                "User-Agent": "langsim/0.2",
             },
         )
         try:
-            with urlopen(request, timeout=60) as response:
+            with urlopen(request, timeout=120) as response:
                 return json.loads(response.read().decode("utf-8"))
         except HTTPError as error:
             # Do not include the request or authorization header in errors.
-            raise OpenRouterError(f"OpenRouter HTTP {error.code}") from error
+            raise OpenRouterError(f"OpenRouter HTTP {error.code}", status=error.code) from error
         except (URLError, TimeoutError, json.JSONDecodeError) as error:
             raise OpenRouterError("OpenRouter request failed") from error
 

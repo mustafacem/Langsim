@@ -1,136 +1,227 @@
-"""Generation loop joining the task world, language agents, culture, and OASIS."""
+"""Epoch loop joining world, population, policies, OASIS, and checkpoints."""
 
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 from random import Random
+from typing import Any
 
-from .agents import ConstrainedSpeaker, Listener
 from .config import RunConfig
-from .culture import CulturalExample, Population
 from .language import LanguageValidator
 from .metrics import InteractionEvent, Metrics
-from .oasis_adapter import OasisSocialLayer
-from .openrouter import ChatClient
+from .oasis_layer import OasisSocialLayer
+from .openrouter import BudgetExhausted, ChatClient
+from .policies import ListenerPolicy, SpeakerPolicy
+from .population import Example, Population
 from .report import write_report
-from .world import ReferenceWorld
+from .world import World
+
+
+FEED_LIMIT = 6
+
+CHECKPOINT_NAME = "checkpoint.json"
 
 
 class SimulationRunner:
-    def __init__(self, config: RunConfig, client: ChatClient, run_directory: Path) -> None:
+    def __init__(
+        self,
+        config: RunConfig,
+        client: ChatClient,
+        run_directory: Path,
+        model_pool: tuple[str, ...],
+    ) -> None:
         self.config = config
-        self.rng = Random(config.seed)
-        self.population = Population(
-            config.population_size, config.communities, config.memory_examples
-        )
-        self.world = ReferenceWorld(self.rng, concept_count=config.concept_count)
-        self.models = config.model_pool
-        self.validator = LanguageValidator()
-        self.speaker = ConstrainedSpeaker(client, config.model, self.validator)
-        self.listener = Listener(client, config.model)
-        self.metrics = Metrics()
-        self.social = OasisSocialLayer(run_directory, config.population_size)
+        self.client = client
         self.run_directory = run_directory
+        self.model_pool = model_pool
+        self.rng = Random(config.seed)
+        self.world = World(self.rng, config)
+        self.population = Population(config)
+        self.validator = LanguageValidator()
+        self.speaker = SpeakerPolicy(client, self.validator)
+        self.listener = ListenerPolicy(client)
+        self.metrics = Metrics(run_directory)
+        self.start_epoch = 0
+        self.session = 0
+        # Maps a published OASIS post to its cultural example so that feed
+        # exposure can turn recommendations into observed evidence.
+        self._post_examples: dict[int, Example] = {}
 
-    async def run(self) -> dict[str, object]:
-        await self.social.start(self.population.social_edges())
-        try:
-            for generation in range(self.config.generations):
-                for _ in range(self.config.trials_per_generation):
-                    await self._run_trial(generation)
-                self.population.turnover(self.config.turnover_fraction, self.rng)
-            summary = self.metrics.write(self.run_directory, self.config.as_json())
-            write_report(self.run_directory, self.config, summary, self.metrics.events)
-            return summary
-        finally:
-            await self.social.close()
+    # -- resume ------------------------------------------------------------
 
-    async def _run_trial(self, generation: int) -> None:
-        sender_id, listener_id = self.population.choose_pair(
-            self.rng, self.config.cross_community_rate
+    @classmethod
+    def resume(
+        cls, client: ChatClient, run_directory: Path, model_pool: tuple[str, ...]
+    ) -> "SimulationRunner":
+        state = json.loads(
+            (run_directory / CHECKPOINT_NAME).read_text(encoding="utf-8")
         )
+        config = RunConfig.from_json(state["config"])
+        runner = cls(config, client, run_directory, model_pool)
+        runner.world.restore_state(state["world"])
+        runner.population.restore_state(state["population"])
+        runner.rng.setstate(_rng_state_from_json(state["rng"]))
+        runner.start_epoch = int(state["epoch_completed"]) + 1
+        runner.session = int(state["session"]) + 1
+        runner.metrics.load_existing()
+        return runner
+
+    # -- main loop ---------------------------------------------------------
+
+    async def run(self) -> dict[str, Any]:
+        # Each session (initial run or resume) gets its own OASIS database:
+        # re-running sign-up against an existing db would duplicate users.
+        db_name = "oasis.db" if self.session == 0 else f"oasis-{self.session}.db"
+        social = OasisSocialLayer(
+            self.run_directory, self.config.population_size, db_name=db_name
+        )
+        await social.start(self.population.social_edges())
+        stopped = False
+        try:
+            for epoch in range(self.start_epoch, self.config.epochs):
+                for _ in range(self.config.episodes_per_epoch):
+                    try:
+                        await self._run_episode(epoch, social)
+                    except BudgetExhausted:
+                        stopped = True
+                        break
+                self._diffuse_feeds(social)
+                ecology = self.world.advance_epoch(epoch)
+                demography = self.population.epoch_update(epoch, self.rng)
+                self._append_records("ecology.jsonl", ecology)
+                self._append_records("demography.jsonl", demography)
+                self._write_checkpoint(epoch)
+                if stopped:
+                    break
+        finally:
+            await social.close()
+            summary = self.metrics.write(self._config_record())
+            write_report(self.run_directory, self.config, summary)
+        summary["stopped_early"] = stopped
+        return summary
+
+    async def _run_episode(self, epoch: int, social: OasisSocialLayer) -> None:
+        sender_id, listener_id = self.population.choose_pair(self.rng)
         sender = self.population[sender_id]
         listener = self.population[listener_id]
         sender_model = self._model_for(sender.community)
         listener_model = self._model_for(listener.community)
-        trial = self.world.next_trial()
+        episode = self.world.next_episode()
+
         decision = await asyncio.to_thread(
-            self.speaker.produce,
-            sender,
-            trial,
-            sender_model,
-            self._token_budget(sender_model, speaker=True),
+            self.speaker.produce, sender, episode, sender_model, self.rng
         )
+        utterance = decision.utterance
+        mutated = False
         post_id: int | None = None
         choice: str | None = None
+        listener_valid = False
+        listener_retries = 0
         success = False
-        mutated = False
-        utterance = decision.utterance
+        energy_delta = 0.0
 
         if decision.valid and utterance:
             if self.rng.random() < self.config.mutation_rate:
                 utterance = self.validator.mutate(utterance, self.rng)
                 mutated = True
-            post_id = await self.social.publish(sender_id, utterance)
+            post_id = await social.publish(sender_id, utterance)
             listener_decision = await asyncio.to_thread(
-                self.listener.choose,
-                listener,
-                trial,
-                utterance,
-                listener_model,
-                self._token_budget(listener_model, speaker=False),
+                self.listener.choose, listener, episode, utterance, listener_model
             )
             choice = listener_decision.choice
-            success = listener_decision.valid and choice == trial.target_choice
-            if success:
-                await self.social.like(listener_id, post_id)
-
-        fitness_delta = 0.0
-        if utterance is not None:
-            fitness_delta = (1.0 if success else -0.1) - (
-                self.config.message_cost * len(utterance.split())
-            )
-            example = CulturalExample(
-                meaning=trial.sender_observation(),
+            listener_valid = listener_decision.valid
+            listener_retries = listener_decision.retries
+            success = listener_valid and choice == episode.target_choice
+            example = Example(
+                meaning=episode.target_signature,
                 utterance=utterance,
-                successful=success,
+                success=success,
                 speaker_id=sender_id,
-                generation=generation,
+                epoch=epoch,
+                kind=episode.kind,
             )
-            self.population.record_interaction(
-                sender_id, listener_id, example, fitness_delta
+            energy_delta = self.population.record_interaction(
+                sender_id, listener_id, example, success, evidence=listener_valid
             )
+            if listener_valid:
+                self._post_examples[post_id] = example
+                await social.comment(listener_id, post_id, choice or "c?")
             if success:
-                self.population.expose_neighbors(sender_id, example)
+                await social.like(listener_id, post_id)
 
         self.metrics.add(
             InteractionEvent(
-                generation=generation,
+                epoch=epoch,
+                kind=episode.kind,
                 sender_id=sender_id,
                 listener_id=listener_id,
                 sender_community=sender.community,
                 listener_community=listener.community,
-                meaning=trial.sender_observation(),
+                sender_model=sender_model,
+                listener_model=listener_model,
+                meaning=episode.target_signature,
                 utterance=utterance,
                 utterance_valid=decision.valid,
                 utterance_reason=decision.reason,
+                speaker_retries=decision.retries,
                 mutated=mutated,
                 choice=choice,
+                target_choice=episode.target_choice,
+                listener_valid=listener_valid,
+                listener_retries=listener_retries,
+                clean_channel=decision.valid and listener_valid,
                 success=success,
+                chance=round(1.0 / len(episode.candidates), 4),
                 post_id=post_id,
-                sender_model=sender_model,
-                listener_model=listener_model,
-                fitness_delta=fitness_delta,
+                energy_delta_sender=round(energy_delta, 4),
             )
         )
 
-    def _model_for(self, community: int) -> str:
-        return self.models[community % len(self.models)]
+    def _diffuse_feeds(self, social: OasisSocialLayer) -> None:
+        """Expose each agent to what OASIS's recommender shows it."""
+        for agent_id, agent in self.population.agents.items():
+            for post_id, _, _ in social.feed(agent_id, limit=FEED_LIMIT):
+                example = self._post_examples.get(post_id)
+                if example is not None and example.speaker_id != agent_id:
+                    agent.observe(example, self.config.memory_examples)
 
-    @staticmethod
-    def _token_budget(model: str, speaker: bool) -> int:
-        """Leave room for a final JSON answer after models' hidden reasoning."""
-        if model.startswith("nvidia/nemotron-3-ultra-"):
-            return 256 if speaker else 160
-        return 96 if speaker else 64
+    def _model_for(self, community: int) -> str:
+        return self.model_pool[community % len(self.model_pool)]
+
+    # -- persistence -------------------------------------------------------
+
+    def _config_record(self) -> dict[str, Any]:
+        record = self.config.as_json()
+        record["model_pool"] = list(self.model_pool)
+        return record
+
+    def _write_checkpoint(self, epoch_completed: int) -> None:
+        state = {
+            "config": self.config.as_json(),
+            "epoch_completed": epoch_completed,
+            "session": self.session,
+            "world": self.world.to_state(),
+            "population": self.population.to_state(),
+            "rng": _rng_state_to_json(self.rng.getstate()),
+        }
+        path = self.run_directory / CHECKPOINT_NAME
+        path.write_text(json.dumps(state) + "\n", encoding="utf-8")
+
+    def _append_records(self, name: str, records: list[dict[str, Any]]) -> None:
+        if not records:
+            return
+        with (self.run_directory / name).open("a", encoding="utf-8") as handle:
+            for record in records:
+                handle.write(json.dumps(record, sort_keys=True) + "\n")
+
+
+def _rng_state_to_json(state: Any) -> Any:
+    version, internal, gauss = state
+    return [version, list(internal), gauss]
+
+
+def _rng_state_from_json(state: Any) -> Any:
+    version, internal, gauss = state
+    return (version, tuple(internal), gauss)

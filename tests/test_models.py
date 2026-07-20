@@ -1,0 +1,53 @@
+import json
+
+import pytest
+
+from langsim.models import build_pool, probe_model
+from langsim.openrouter import OpenRouterError, SelectedModel
+
+
+class EchoClient:
+    """Answers both probe kinds correctly for models in `good`."""
+
+    def __init__(self, good, catalog=()):
+        self.good = set(good)
+        self.catalog = list(catalog)
+        self.probed = []
+
+    def complete(self, messages, model, max_tokens):
+        self.probed.append(model)
+        if model not in self.good:
+            return "As a large language model I cannot comply."
+        if '"echo"' in messages[0]["content"]:
+            value = messages[-1]["content"].split()[-1].rstrip(".")
+            return json.dumps({"echo": int(value)})
+        return json.dumps({"utterance": "ba kef"})
+
+    def free_text_candidates(self, limit=8):
+        return [SelectedModel(model_id, 1000) for model_id in self.catalog][:limit]
+
+
+def test_probe_passes_a_reliable_model_and_fails_a_prose_model() -> None:
+    client = EchoClient(good={"good/model"})
+    assert probe_model(client, "good/model").passed
+    assert not probe_model(client, "bad/model").passed
+
+
+def test_build_pool_keeps_only_survivors_and_stops_when_full() -> None:
+    client = EchoClient(good={"b", "c"}, catalog=["a", "b", "c", "d"])
+    pool, results = build_pool(client, ["auto"], communities=2)
+    assert pool == ("b", "c")
+    assert "d" not in client.probed
+    assert any(result.model_id == "a" and not result.passed for result in results)
+
+
+def test_build_pool_raises_when_nothing_passes() -> None:
+    client = EchoClient(good=set(), catalog=["a"])
+    with pytest.raises(OpenRouterError):
+        build_pool(client, ["auto"], communities=1)
+
+
+def test_build_pool_accepts_explicit_model_ids() -> None:
+    client = EchoClient(good={"x/y"})
+    pool, _ = build_pool(client, ["x/y"], communities=3)
+    assert pool == ("x/y",)

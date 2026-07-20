@@ -1,13 +1,18 @@
 # Language evolution with OASIS
 
-This project runs an emergent-communication experiment on OASIS's Reddit-like
-social platform. Agents solve private-observation reference games. Their public
-messages must use a restricted inventory of invented syllables, so English is
-never a valid public utterance. Successful messages receive prestige and social
-feedback; new cultural generations inherit only public examples.
+This project simulates language evolution in a society of LLM agents on
+OASIS's Reddit-like platform. Agents play grounded communication episodes
+(reference, direction, and quantity games) whose public messages must use a
+closed inventory of invented syllables, so English is never a valid public
+utterance. Communication success feeds an energy/prestige economy; agents age,
+die, and are replaced by children who inherit only a bounded sample of public
+examples (the iterated-learning bottleneck). The world itself drifts: referents
+are periodically replaced by near neighbors, pressuring the public code to
+drift with them. OASIS is the diffusion medium — posts, likes, comments,
+follows, and its recommendation table decide which conventions an agent sees.
 
-The result is evidence about a public communication code, not evidence that a
-pretrained model has stopped reasoning in English internally.
+The result is evidence about an emergent public communication code, not
+evidence that a pretrained model has stopped reasoning in English internally.
 
 ## Setup
 
@@ -28,35 +33,54 @@ workspace's temporary local dependency target, use
 `PYTHONNOUSERSITE=1 PYTHONPATH=src:.deps python3 -m langsim ...`; a normal
 virtual environment is preferred for a persistent setup.
 
-## Run a pilot
+## Model preflight
+
+Free OpenRouter models vary wildly in whether they can return a short
+parseable answer. Every run starts by probing its candidate models and keeps
+only those that pass; `models` shows the verdicts without starting a run:
 
 ```bash
-.venv/bin/langsim run --population 24 --generations 10 --trials-per-generation 12
+.venv/bin/langsim models                 # probe the live free catalog
+.venv/bin/langsim models --models google/gemma-4-26b-a4b-it:free
 ```
 
-`OPENROUTER_MODEL=auto` selects a text model whose current input and output
-prices are both zero according to OpenRouter's live model catalog. To choose a
-specific model instead:
+## Run an experiment
 
 ```bash
-export OPENROUTER_MODEL='provider/model:free'
-.venv/bin/langsim run
+.venv/bin/langsim run --population 24 --communities 3 --epochs 20 \
+    --episodes-per-epoch 18 --budget 1000
 ```
 
-Every run writes an OASIS SQLite database, public interaction events, and a
-metric summary under `outputs/<run-id>/`. No LLM raw output is persisted: this
-prevents invalid English model output from accidentally becoming public data.
+`--models auto` (the default) preflights the live free catalog and assigns
+surviving models to communities round-robin. `--budget N` caps LLM calls for
+the session; when it runs out the run checkpoints and stops gracefully:
 
-## What a generation does
+```bash
+.venv/bin/langsim resume outputs/<run-id> --budget 1000   # continue next day
+.venv/bin/langsim analyze outputs/<run-id>                # recompute linguistics
+```
 
-1. A sender sees a target meaning represented only as a numerical feature tuple.
-2. It publishes a nonce-syllable utterance through OASIS.
-3. A listener sees the utterance plus candidate feature tuples and chooses one.
-4. Success rewards concise, valid utterances; the listener likes successful
-   posts in OASIS.
-5. At generation end, low-prestige members are replaced. New members receive
-   sampled public examples from successful local teachers, never a global
-   dictionary.
+Flags can also come from a JSON config file (`--config experiment.json`;
+flags override file values).
+
+## What a run produces
+
+Every run directory contains:
+
+- `report.md` — channel health, clean-channel accuracy vs chance, learning
+  trajectory, mutual intelligibility between communities, semantic drift,
+  a composition probe, and a dictionary of the evolved language per dialect.
+- `summary.json` — configuration plus aggregate metrics.
+- `events.jsonl` — one scored interaction per line (public data only).
+- `ecology.jsonl` / `demography.jsonl` — drift events, deaths, and births.
+- `analysis.json` — dialect lexicons, drift timeline, topographic similarity.
+- `oasis.db` — OASIS posts, likes, comments, follows, recommendations, traces.
+- `checkpoint.json` — enough state to `resume` across sessions.
+- `preflight.json` — model probe verdicts.
+
+No LLM raw output is persisted: only validated utterances become public data,
+and channel errors (unparseable model output) are excluded from accuracy and
+never stored as cultural evidence.
 
 ## Verify
 

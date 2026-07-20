@@ -4,74 +4,157 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 from .config import RunConfig
 from .env import load_project_env
+from .models import build_pool, probe_model, write_preflight_report
 from .openrouter import OpenRouterClient
-from .scheduler import SimulationRunner
+from .scheduler import CHECKPOINT_NAME, SimulationRunner
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Run an OASIS language-evolution pilot.")
+    parser = argparse.ArgumentParser(
+        description="Run an OASIS language-evolution experiment."
+    )
     subparsers = parser.add_subparsers(dest="command", required=True)
-    run = subparsers.add_parser("run", help="run one experiment")
-    run.add_argument("--population", type=int, default=24)
-    run.add_argument("--communities", type=int, default=3)
-    run.add_argument("--generations", type=int, default=10)
-    run.add_argument("--trials-per-generation", type=int, default=12)
-    run.add_argument("--turnover", type=float, default=0.15)
-    run.add_argument("--cross-community-rate", type=float, default=0.12)
-    run.add_argument("--concept-count", type=int, default=12)
-    run.add_argument("--mutation-rate", type=float, default=0.08)
-    run.add_argument("--message-cost", type=float, default=0.05)
-    run.add_argument("--seed", type=int, default=7)
-    run.add_argument("--model", default=None, help="OpenRouter model ID; default reads OPENROUTER_MODEL or auto")
+
+    run = subparsers.add_parser("run", help="start a new experiment")
+    run.add_argument("--config", type=Path, help="JSON config file; flags override it")
+    run.add_argument("--population", type=int, dest="population_size")
+    run.add_argument("--communities", type=int)
+    run.add_argument("--epochs", type=int)
+    run.add_argument("--episodes-per-epoch", type=int, dest="episodes_per_epoch")
+    run.add_argument("--initial-concepts", type=int, dest="initial_concepts")
+    run.add_argument("--max-concepts", type=int, dest="max_concepts")
+    run.add_argument("--bottleneck", type=int)
+    run.add_argument("--max-age", type=int, dest="max_age")
+    run.add_argument("--cross-community-rate", type=float, dest="cross_community_rate")
+    run.add_argument("--mutation-rate", type=float, dest="mutation_rate")
+    run.add_argument("--message-cost", type=float, dest="message_cost")
+    run.add_argument("--seed", type=int)
+    run.add_argument("--budget", type=int, help="max LLM calls this session (0 = unlimited)")
     run.add_argument(
         "--models",
         nargs="+",
-        help="Rotate models by community; overrides --model and OPENROUTER_MODEL.",
+        help="Candidate OpenRouter model IDs, or 'auto' for the free catalog.",
     )
-    run.add_argument("--output-root", type=Path, default=Path("outputs"))
+    run.add_argument("--output-root", type=Path, dest="output_root")
+
+    resume = subparsers.add_parser("resume", help="continue a checkpointed run")
+    resume.add_argument("run_directory", type=Path)
+    resume.add_argument("--budget", type=int, help="max LLM calls this session")
+
+    analyze = subparsers.add_parser("analyze", help="recompute linguistics for a run")
+    analyze.add_argument("run_directory", type=Path)
+
+    models = subparsers.add_parser("models", help="preflight candidate models")
+    models.add_argument("--models", nargs="+", default=["auto"])
+    models.add_argument("--trials", type=int, default=3)
     return parser
 
 
 def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
-    if args.command != "run":
-        parser.error("Unknown command")
-
-    import os
-
     load_project_env()
+    if args.command == "run":
+        _command_run(args)
+    elif args.command == "resume":
+        _command_resume(args)
+    elif args.command == "analyze":
+        _command_analyze(args)
+    elif args.command == "models":
+        _command_models(args)
+
+
+def _command_run(args: argparse.Namespace) -> None:
+    overrides: dict[str, Any] = {
+        key: value
+        for key, value in vars(args).items()
+        if key not in {"command", "config", "budget"} and value is not None
+    }
+    if "models" in overrides:
+        overrides["models"] = tuple(overrides["models"])
+    if args.config:
+        config = RunConfig.from_file(args.config, overrides)
+    else:
+        config = RunConfig(**overrides)
+
     client = OpenRouterClient.from_environment()
-    requested_models = args.models or [
-        args.model or os.environ.get("OPENROUTER_MODEL", "auto")
-    ]
-    selected_models = tuple(client.resolve_model(model) for model in requested_models)
-    run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + f"-s{args.seed}"
-    run_directory = args.output_root / run_id
-    config = RunConfig(
-        population_size=args.population,
-        communities=args.communities,
-        generations=args.generations,
-        trials_per_generation=args.trials_per_generation,
-        turnover_fraction=args.turnover,
-        cross_community_rate=args.cross_community_rate,
-        concept_count=args.concept_count,
-        mutation_rate=args.mutation_rate,
-        message_cost=args.message_cost,
-        seed=args.seed,
-        model=selected_models[0],
-        models=selected_models,
-        output_root=args.output_root,
+    budget = args.budget if args.budget is not None else config.budget
+    client.set_budget(budget or None)
+
+    pool, results = build_pool(client, list(config.models), config.communities)
+    run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + f"-s{config.seed}"
+    run_directory = config.output_root / run_id
+    write_preflight_report(run_directory, results)
+    print(f"Preflighted model pool: {', '.join(pool)}")
+    print(f"Run directory: {run_directory}")
+
+    runner = SimulationRunner(config, client, run_directory, pool)
+    summary = asyncio.run(runner.run())
+    _print_outcome(summary, client.calls_made, run_directory)
+
+
+def _command_resume(args: argparse.Namespace) -> None:
+    run_directory: Path = args.run_directory
+    if not (run_directory / CHECKPOINT_NAME).is_file():
+        raise SystemExit(f"No {CHECKPOINT_NAME} in {run_directory}")
+    checkpoint = json.loads(
+        (run_directory / CHECKPOINT_NAME).read_text(encoding="utf-8")
     )
+    config = RunConfig.from_json(checkpoint["config"])
+    client = OpenRouterClient.from_environment()
+    client.set_budget(args.budget or config.budget or None)
+    # Free-model availability shifts daily, so the pool is preflighted again.
+    pool, results = build_pool(client, list(config.models), config.communities)
+    write_preflight_report(run_directory, results)
+    print(f"Resuming after epoch {checkpoint['epoch_completed']} with pool: {', '.join(pool)}")
+
+    runner = SimulationRunner.resume(client, run_directory, pool)
+    summary = asyncio.run(runner.run())
+    _print_outcome(summary, client.calls_made, run_directory)
+
+
+def _command_analyze(args: argparse.Namespace) -> None:
+    from .analysis import write_analysis
+
+    result = write_analysis(args.run_directory)
+    print(f"Analyzed {result['events']} events -> {args.run_directory / 'analysis.json'}")
+
+
+def _command_models(args: argparse.Namespace) -> None:
+    client = OpenRouterClient.from_environment()
+    candidates: list[str] = []
+    for entry in args.models:
+        if entry.strip().lower() == "auto":
+            candidates.extend(
+                item.model_id
+                for item in client.free_text_candidates(limit=8)
+                if item.model_id not in candidates
+            )
+        elif entry not in candidates:
+            candidates.append(entry)
+    print(f"Probing {len(candidates)} candidate model(s), {args.trials} trials each:")
+    for model_id in candidates:
+        result = probe_model(client, model_id, trials=args.trials)
+        verdict = "PASS" if result.passed else "fail"
+        print(f"  [{verdict}] {model_id} ({result.successes}/{result.trials})")
+
+
+def _print_outcome(summary: dict[str, Any], calls: int, run_directory: Path) -> None:
+    metrics = summary["metrics"]
+    if summary.get("stopped_early"):
+        print("Budget exhausted; run checkpointed for `langsim resume`.")
     print(
-        "Starting OASIS pilot with community models "
-        f"{', '.join(selected_models)} in {run_directory}"
+        f"Interactions: {metrics['interactions']}  "
+        f"clean-channel: {metrics['clean_channel_rate']}  "
+        f"accuracy(clean): {metrics['accuracy_clean']}  "
+        f"chance: {metrics['chance_baseline']}"
     )
-    summary = asyncio.run(SimulationRunner(config, client, run_directory).run())
-    print(f"Completed. Accuracy: {summary['metrics']['task_accuracy']}")
+    print(f"LLM calls this session: {calls}")
     print(f"Results: {run_directory}")

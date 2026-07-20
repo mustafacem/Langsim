@@ -3,35 +3,42 @@ from langsim.metrics import InteractionEvent, Metrics
 from langsim.report import write_report
 
 
-def test_report_contains_baseline_and_model_breakdown(tmp_path) -> None:
-    metrics = Metrics()
+def test_report_contains_chance_baseline_dictionary_and_channel_health(tmp_path) -> None:
+    metrics = Metrics(tmp_path)
     metrics.add(
         InteractionEvent(
-            generation=0,
+            epoch=0,
+            kind="reference",
             sender_id=0,
             listener_id=1,
             sender_community=0,
             listener_community=0,
-            meaning="1:2:3",
+            sender_model="model-a",
+            listener_model="model-a",
+            meaning="o:1:2:3",
             utterance="ba kef",
             utterance_valid=True,
             utterance_reason=None,
+            speaker_retries=0,
             mutated=False,
             choice="c0",
+            target_choice="c0",
+            listener_valid=True,
+            listener_retries=0,
+            clean_channel=True,
             success=True,
+            chance=0.25,
             post_id=1,
-            sender_model="model-a",
-            listener_model="model-a",
-            fitness_delta=0.9,
+            energy_delta_sender=0.2,
         )
     )
-    config = RunConfig(population_size=6, communities=2, model="model-a")
-    summary = metrics.write(tmp_path, config.as_json())
+    config = RunConfig(population_size=6, communities=2, models=("model-a",))
+    summary = metrics.write(config.as_json())
 
-    report = write_report(tmp_path, config, summary, metrics.events).read_text(
-        encoding="utf-8"
-    )
+    report = write_report(tmp_path, config, summary).read_text(encoding="utf-8")
 
     assert "chance: 25.0%" in report
-    assert "model-a" in report
-    assert "above the chance baseline" in report
+    assert "Clean-channel rate: 100.0%" in report
+    assert "Dictionary of the evolved language" in report
+    assert "`o:1:2:3`" in report and "`ba kef`" in report
+    assert (tmp_path / "analysis.json").is_file()

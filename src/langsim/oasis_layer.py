@@ -1,4 +1,12 @@
-"""Minimal, verified OASIS integration for public language events."""
+"""OASIS as the social medium: posts, likes, comments, follows, and feeds.
+
+Language decisions happen outside OASIS so every outgoing utterance is
+validated first. OASIS is the authoritative platform: it signs users up,
+persists posts/likes/comments/follows, and refreshes its recommendation
+table on every `env.step`. What an agent "has seen" is read back from that
+table, so the platform's recommender genuinely shapes which conventions
+spread.
+"""
 
 from __future__ import annotations
 
@@ -14,20 +22,11 @@ class OasisUnavailable(RuntimeError):
 
 
 class OasisSocialLayer:
-    """Records constrained messages through OASIS's Reddit environment.
-
-    Language decisions happen outside OASIS so every outgoing utterance can be
-    validated. OASIS remains the authoritative social platform: it signs users
-    up, persists posts/likes/traces, and updates recommendation state on every
-    action through `env.step`.
-    """
-
-    def __init__(self, run_directory: Path, population_size: int) -> None:
+    def __init__(self, run_directory: Path, population_size: int, db_name: str = "oasis.db") -> None:
         self.run_directory = run_directory
         self.population_size = population_size
-        self.db_path = run_directory / "oasis.db"
+        self.db_path = run_directory / db_name
         self.env: Any | None = None
-        self._oasis: Any | None = None
         self._action_type: Any | None = None
         self._manual_action: Any | None = None
         self._previous_openai_key: str | None = None
@@ -48,17 +47,23 @@ class OasisSocialLayer:
         # OASIS constructs a CAMEL ChatAgent for every social user even when
         # this experiment performs only validated ManualAction calls. CAMEL
         # requires this variable at construction time, despite never sending a
-        # request with it. Do not map an OpenRouter credential here: the direct
-        # OpenRouter policy in `agents.py` is the only LLM caller.
+        # request with it. Do not map an OpenRouter credential here: the
+        # OpenRouter policies are the only LLM callers.
         self._previous_openai_key = os.environ.get("OPENAI_API_KEY")
         if not self._previous_openai_key:
             os.environ["OPENAI_API_KEY"] = "manual-oasis-actions-only"
         graph = await generate_reddit_agent_graph(
             profile_path=str(profiles_path),
             model=None,
-            available_actions=[ActionType.CREATE_POST, ActionType.LIKE_POST],
+            available_actions=[
+                ActionType.CREATE_POST,
+                ActionType.LIKE_POST,
+                ActionType.CREATE_COMMENT,
+                ActionType.FOLLOW,
+            ],
         )
-        for source, target in edges:
+        edge_list = list(edges)
+        for source, target in edge_list:
             graph.add_edge(source, target)
         self.env = oasis.make(
             agent_graph=graph,
@@ -66,10 +71,34 @@ class OasisSocialLayer:
             database_path=str(self.db_path),
             semaphore=4,
         )
-        self._oasis = oasis
         self._action_type = ActionType
         self._manual_action = ManualAction
         await self.env.reset()
+        await self._follow_all(edge_list)
+
+    async def _follow_all(self, edges: list[tuple[int, int]]) -> None:
+        """Record the social backbone as real platform follows.
+
+        One agent can carry one action per step, so edges are laid down in
+        waves grouped by follower.
+        """
+        pending = list(edges)
+        while pending:
+            wave: dict[Any, Any] = {}
+            taken: set[int] = set()
+            remaining: list[tuple[int, int]] = []
+            for source, target in pending:
+                if source in taken:
+                    remaining.append((source, target))
+                    continue
+                taken.add(source)
+                agent = self.env.agent_graph.get_agent(source)
+                wave[agent] = self._manual_action(
+                    action_type=self._action_type.FOLLOW,
+                    action_args={"followee_id": target},
+                )
+            await self.env.step(wave)
+            pending = remaining
 
     async def publish(self, sender_id: int, utterance: str) -> int:
         self._require_started()
@@ -97,6 +126,32 @@ class OasisSocialLayer:
             action_args={"post_id": post_id},
         )
         await self.env.step({agent: action})
+
+    async def comment(self, listener_id: int, post_id: int, content: str) -> None:
+        self._require_started()
+        agent = self.env.agent_graph.get_agent(listener_id)
+        action = self._manual_action(
+            action_type=self._action_type.CREATE_COMMENT,
+            action_args={"post_id": post_id, "content": content},
+        )
+        await self.env.step({agent: action})
+
+    def feed(self, agent_id: int, limit: int = 10) -> list[tuple[int, int, str]]:
+        """Posts OASIS's recommender currently shows this agent.
+
+        Returns (post_id, author_id, content), newest first, excluding the
+        agent's own posts.
+        """
+        self._require_started()
+        with sqlite3.connect(self.db_path) as connection:
+            rows = connection.execute(
+                "SELECT post.post_id, post.user_id, post.content FROM rec "
+                "JOIN post ON post.post_id = rec.post_id "
+                "WHERE rec.user_id = ? AND post.user_id != ? "
+                "ORDER BY post.post_id DESC LIMIT ?",
+                (agent_id, agent_id, limit),
+            ).fetchall()
+        return [(int(post), int(author), str(content)) for post, author, content in rows]
 
     async def close(self) -> None:
         if self.env is not None:

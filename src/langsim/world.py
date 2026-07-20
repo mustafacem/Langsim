@@ -1,73 +1,229 @@
-"""Grounded, objectively scored reference games."""
+"""Grounded world: non-English meanings, episode generators, ecological drift."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from random import Random
+from typing import Any
+
+from .config import RunConfig
+
+
+OBJECT_FEATURE_RANGES = ((1, 4), (1, 5), (1, 3))
+PLACE_FEATURE_RANGES = ((1, 4), (1, 3))
 
 
 @dataclass(frozen=True)
 class Meaning:
-    """A latent item represented without natural-language category names."""
+    """A latent referent represented without natural-language category names."""
 
-    shape: int
-    hue: int
-    size: int
+    kind: str  # "object" or "place"
+    features: tuple[int, ...]
 
     def signature(self) -> str:
-        return f"{self.shape}:{self.hue}:{self.size}"
+        return f"{self.kind[0]}:" + ":".join(str(value) for value in self.features)
 
 
 @dataclass(frozen=True)
-class ReferenceTrial:
-    target: Meaning
-    candidates: tuple[Meaning, ...]
+class Episode:
+    """One communication task; all kinds share the choose-`cN` interface."""
+
+    kind: str  # "reference" | "direction" | "quantity"
+    target_signature: str
+    candidates: tuple[str, ...]
+    target_index: int
 
     @property
     def target_choice(self) -> str:
-        return f"c{self.candidates.index(self.target)}"
+        return f"c{self.target_index}"
 
     def sender_observation(self) -> str:
-        return self.target.signature()
+        return self.target_signature
 
     def receiver_observation(self) -> str:
         return "; ".join(
-            f"c{index}=[{candidate.signature()}]"
-            for index, candidate in enumerate(self.candidates)
+            f"c{index}=[{signature}]" for index, signature in enumerate(self.candidates)
         )
 
 
-class ReferenceWorld:
-    """Generates scenes where only communication can identify the target."""
+class World:
+    """Generates scenes where only communication identifies the target.
 
-    def __init__(self, rng: Random, choices: int = 4, concept_count: int = 12) -> None:
-        if choices < 2:
-            raise ValueError("A reference game needs at least two choices")
-        if concept_count < choices:
-            raise ValueError("concept_count must be at least the number of choices")
+    The active object inventory starts small (curriculum) and grows; ecological
+    drift periodically retires a referent for a near neighbor in feature space,
+    creating measurable pressure for semantic drift in the public code.
+    """
+
+    def __init__(self, rng: Random, config: RunConfig) -> None:
         self.rng = rng
-        self.choices = choices
-        self.concepts = self._make_concepts(concept_count)
+        self.config = config
+        self.objects = self._sample_unique(
+            "object", OBJECT_FEATURE_RANGES, config.max_concepts
+        )
+        self.places = self._sample_unique("place", PLACE_FEATURE_RANGES, config.locations)
+        self.active_count = config.initial_concepts
+        self.drift_events: list[dict[str, Any]] = []
 
-    def _make_concepts(self, concept_count: int) -> tuple[Meaning, ...]:
-        concepts: list[Meaning] = []
-        while len(concepts) < concept_count:
-            item = Meaning(
-                shape=self.rng.randrange(1, 5),
-                hue=self.rng.randrange(1, 6),
-                size=self.rng.randrange(1, 4),
-            )
-            if item not in concepts:
-                concepts.append(item)
-        return tuple(concepts)
+    # -- episode generation ------------------------------------------------
 
-    def next_trial(self) -> ReferenceTrial:
-        target = self.rng.choice(self.concepts)
+    def next_episode(self) -> Episode:
+        weights = self.config.episode_weights()
+        kinds = [kind for kind, weight in weights.items() if weight > 0]
+        kind = self.rng.choices(
+            kinds, weights=[weights[k] for k in kinds], k=1
+        )[0]
+        if kind == "reference":
+            return self._reference_episode()
+        if kind == "direction":
+            return self._direction_episode()
+        return self._quantity_episode()
+
+    def _reference_episode(self) -> Episode:
+        pool = self.active_objects()
+        target = self.rng.choice(pool)
         distractors = self.rng.sample(
-            [item for item in self.concepts if item != target], self.choices - 1
+            [item for item in pool if item != target], self.config.choices - 1
         )
-        candidates = [target, *distractors]
-        self.rng.shuffle(candidates)
-        return ReferenceTrial(
-            target=target, candidates=tuple(candidates)
+        return self._episode("reference", target.signature(),
+                             [item.signature() for item in [target, *distractors]])
+
+    def _direction_episode(self) -> Episode:
+        target = self.rng.choice(self.places)
+        return self._episode("direction", target.signature(),
+                             [place.signature() for place in self.places])
+
+    def _quantity_episode(self) -> Episode:
+        pool = self.active_objects()
+        target_object = self.rng.choice(pool)
+        target_count = self.rng.randrange(1, self.config.max_quantity + 1)
+        target = _quantity_signature(target_object, target_count)
+        # Distractors vary count and object independently, so a reliable
+        # answer must convey both dimensions — pressure for composition.
+        candidates = {target}
+        other_counts = [
+            count for count in range(1, self.config.max_quantity + 1)
+            if count != target_count
+        ]
+        for count in self.rng.sample(other_counts, min(2, len(other_counts))):
+            candidates.add(_quantity_signature(target_object, count))
+        other_objects = [item for item in pool if item != target_object]
+        while len(candidates) < self.config.choices and other_objects:
+            other = self.rng.choice(other_objects)
+            candidates.add(_quantity_signature(other, target_count))
+            other_objects.remove(other)
+        return self._episode("quantity", target, sorted(candidates))
+
+    def _episode(self, kind: str, target: str, candidates: list[str]) -> Episode:
+        shuffled = list(candidates)
+        self.rng.shuffle(shuffled)
+        return Episode(
+            kind=kind,
+            target_signature=target,
+            candidates=tuple(shuffled),
+            target_index=shuffled.index(target),
         )
+
+    def active_objects(self) -> list[Meaning]:
+        return list(self.objects[: self.active_count])
+
+    # -- ecology and curriculum -------------------------------------------
+
+    def advance_epoch(self, epoch: int) -> list[dict[str, Any]]:
+        """Apply curriculum growth and ecological drift after an epoch."""
+        events: list[dict[str, Any]] = []
+        completed = epoch + 1
+        if completed % self.config.concept_growth_every == 0:
+            if self.active_count < self.config.max_concepts:
+                self.active_count += 1
+                events.append(
+                    {
+                        "epoch": epoch,
+                        "type": "concept_growth",
+                        "active_count": self.active_count,
+                        "added": self.objects[self.active_count - 1].signature(),
+                    }
+                )
+        if completed % self.config.drift_every == 0:
+            events.append(self._drift(epoch))
+        self.drift_events.extend(
+            event for event in events if event["type"] == "ecological_drift"
+        )
+        return events
+
+    def _drift(self, epoch: int) -> dict[str, Any]:
+        index = self.rng.randrange(self.active_count)
+        old = self.objects[index]
+        replacement = self._near_neighbor(old)
+        objects = list(self.objects)
+        objects[index] = replacement
+        self.objects = tuple(objects)
+        return {
+            "epoch": epoch,
+            "type": "ecological_drift",
+            "old": old.signature(),
+            "new": replacement.signature(),
+        }
+
+    def _near_neighbor(self, meaning: Meaning) -> Meaning:
+        """A fresh referent one step away in feature space."""
+        for _ in range(200):
+            features = list(meaning.features)
+            slot = self.rng.randrange(len(features))
+            low, high = OBJECT_FEATURE_RANGES[slot]
+            step = self.rng.choice((-1, 1))
+            features[slot] = min(high, max(low, features[slot] + step))
+            candidate = Meaning("object", tuple(features))
+            if candidate != meaning and candidate not in self.objects:
+                return candidate
+        # Feature space is nearly saturated; fall back to any unused point.
+        return self._sample_unique(
+            "object", OBJECT_FEATURE_RANGES, 1, excluded=set(self.objects)
+        )[0]
+
+    def _sample_unique(
+        self,
+        kind: str,
+        ranges: tuple[tuple[int, int], ...],
+        count: int,
+        excluded: set[Meaning] | None = None,
+    ) -> tuple[Meaning, ...]:
+        capacity = 1
+        for low, high in ranges:
+            capacity *= high - low + 1
+        if count > capacity - len(excluded or ()):
+            raise ValueError(f"Cannot sample {count} unique {kind} meanings")
+        seen: set[Meaning] = set(excluded or ())
+        items: list[Meaning] = []
+        while len(items) < count:
+            candidate = Meaning(
+                kind,
+                tuple(self.rng.randrange(low, high + 1) for low, high in ranges),
+            )
+            if candidate not in seen:
+                seen.add(candidate)
+                items.append(candidate)
+        return tuple(items)
+
+    # -- checkpointing -----------------------------------------------------
+
+    def to_state(self) -> dict[str, Any]:
+        return {
+            "objects": [list(item.features) for item in self.objects],
+            "places": [list(item.features) for item in self.places],
+            "active_count": self.active_count,
+            "drift_events": self.drift_events,
+        }
+
+    def restore_state(self, state: dict[str, Any]) -> None:
+        self.objects = tuple(
+            Meaning("object", tuple(features)) for features in state["objects"]
+        )
+        self.places = tuple(
+            Meaning("place", tuple(features)) for features in state["places"]
+        )
+        self.active_count = int(state["active_count"])
+        self.drift_events = list(state["drift_events"])
+
+
+def _quantity_signature(meaning: Meaning, count: int) -> str:
+    return f"q:{meaning.signature()}*{count}"

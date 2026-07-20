@@ -1,101 +1,149 @@
-"""Human-readable, reproducible experiment reporting."""
+"""Markdown report: channel health, learning, dialects, and the dictionary."""
 
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
+from .analysis import write_analysis
 from .config import RunConfig
-from .metrics import InteractionEvent
 
 
-CHANCE_ACCURACY = 0.25  # The reference world presents exactly four choices.
-
-
-def write_report(
-    directory: Path,
-    config: RunConfig,
-    summary: dict[str, Any],
-    events: Iterable[InteractionEvent],
-) -> Path:
-    """Create a report without exposing raw LLM responses or credentials."""
+def write_report(directory: Path, config: RunConfig, summary: dict[str, Any]) -> Path:
     metrics = summary["metrics"]
-    accuracy = metrics["task_accuracy"]
-    conclusion = _accuracy_conclusion(accuracy)
-    lines = [
-        "# Language-evolution simulation report",
-        "",
+    analysis = write_analysis(directory)
+    lines: list[str] = ["# Language-evolution simulation report", ""]
+
+    lines += [
         "## Experimental design",
         "",
         f"- Population: {config.population_size} agents in {config.communities} communities.",
-        f"- Generations: {config.generations}; interactions per generation: {config.trials_per_generation}.",
-        f"- Stable semantic inventory: {config.concept_count} reusable referents.",
-        f"- Community model assignment: {', '.join(config.model_pool)}.",
-        f"- Turnover: {config.turnover_fraction:.0%}; mutation probability: {config.mutation_rate:.0%}; message-token cost: {config.message_cost:.3f}.",
-        "- Task: a four-way private-observation reference game; random-choice accuracy is 25%.",
-        "- Public language: 1–8 tokens from a closed nonce-syllable inventory; English cannot enter OASIS posts.",
+        f"- Epochs: {config.epochs}; episodes per epoch: {config.episodes_per_epoch}.",
+        f"- Model pool: {', '.join(summary['config'].get('model_pool', config.models))}.",
+        f"- Episode mix (reference/direction/quantity): "
+        f"{config.reference_weight}/{config.direction_weight}/{config.quantity_weight}.",
+        f"- Curriculum: {config.initial_concepts} -> {config.max_concepts} concepts; "
+        f"ecological drift every {config.drift_every} epochs.",
+        f"- Demography: max age {config.max_age} epochs; inheritance bottleneck "
+        f"{config.bottleneck} examples.",
+        f"- Mutation probability: {config.mutation_rate}; message-token cost: "
+        f"{config.message_cost}.",
+        "- Public language: a closed nonce-syllable inventory; English cannot "
+        "enter OASIS posts.",
         "",
-        "## Core results",
+    ]
+
+    lines += [
+        "## Channel health",
         "",
         f"- Interactions: {metrics['interactions']}",
-        f"- Task accuracy: {_percent(accuracy)} (chance: 25.0%)",
-        f"- Valid public-language rate: {_percent(metrics['valid_public_language_rate'])}",
-        f"- Mean public message length: {metrics['mean_message_length']} tokens",
-        f"- Vocabulary types observed: {metrics['vocabulary_types']}",
-        f"- Within-community accuracy: {_percent(metrics['within_community_accuracy'])}",
-        f"- Cross-community accuracy: {_percent(metrics['cross_community_accuracy'])}",
-        f"- Controlled-mutation rate observed: {_percent(metrics['mutation_rate_observed'])}",
+        f"- Speaker-valid rate: {_pct(metrics['speaker_valid_rate'])}",
+        f"- Listener-valid rate: {_pct(metrics['listener_valid_rate'])}",
+        f"- Clean-channel rate: {_pct(metrics['clean_channel_rate'])}",
         "",
-        "## Learning trajectory",
+        "## Core results (clean channel only)",
         "",
-        "| Generation | Interactions | Accuracy | Valid language | Mean length |",
+        f"- Accuracy: {_pct(metrics['accuracy_clean'])} "
+        f"(chance: {_pct(metrics['chance_baseline'])})",
+        f"- Convention consistency (modal-form share): "
+        f"{_pct(metrics['convention_consistency'])}",
+        f"- Mean message length: {metrics['mean_message_length']} tokens; "
+        f"vocabulary types: {metrics['vocabulary_types']}",
+        f"- Zipf frequency-length correlation: {metrics['zipf_frequency_length_r']} "
+        "(negative = frequent tokens shorten)",
+        f"- Topographic similarity: {analysis['topographic_similarity_r']} "
+        "(positive = nearby meanings get similar forms)",
+        f"- Within-community accuracy: "
+        f"{_pct(metrics['within_community']['accuracy_clean'])}; cross-community: "
+        f"{_pct(metrics['cross_community']['accuracy_clean'])}",
+        "",
+    ]
+
+    lines += ["## Learning trajectory", ""]
+    lines += [
+        "| Epoch | Interactions | Clean | Accuracy (clean) | Mean length |",
         "| ---: | ---: | ---: | ---: | ---: |",
     ]
-    for row in metrics["by_generation"]:
+    for row in metrics["by_epoch"]:
         lines.append(
-            f"| {row['generation']} | {row['interactions']} | {_percent(row['task_accuracy'])} | "
-            f"{_percent(row['valid_public_language_rate'])} | {row['mean_message_length']} |"
+            f"| {row['epoch']} | {row['interactions']} | "
+            f"{_pct(row['clean_channel_rate'])} | {_pct(row['accuracy_clean'])} | "
+            f"{row['mean_message_length']} |"
         )
-    lines.extend([
-        "",
-        "## Sender-model comparison",
-        "",
-        "| Model | Interactions | Accuracy | Valid language | Mean length |",
-        "| --- | ---: | ---: | ---: | ---: |",
-    ])
-    for model, row in metrics["by_sender_model"].items():
+    lines.append("")
+
+    lines += ["## Episode kinds", ""]
+    lines += [
+        "| Kind | Interactions | Accuracy (clean) | Chance |",
+        "| --- | ---: | ---: | ---: |",
+    ]
+    for kind, row in metrics["by_kind"].items():
         lines.append(
-            f"| {model} | {row['interactions']} | {_percent(row['task_accuracy'])} | "
-            f"{_percent(row['valid_public_language_rate'])} | {row['mean_message_length']} |"
+            f"| {kind} | {row['interactions']} | {_pct(row['accuracy_clean'])} | "
+            f"{_pct(row['chance_baseline'])} |"
         )
-    lines.extend([
+    lines.append("")
+
+    intelligibility = analysis["intelligibility"]
+    if intelligibility:
+        lines += ["## Mutual intelligibility (sender -> listener community)", ""]
+        lines += ["| Pair | Interactions | Accuracy |", "| --- | ---: | ---: |"]
+        for pair, cell in intelligibility.items():
+            lines.append(
+                f"| {pair} | {cell['interactions']} | {_pct(cell['accuracy'])} |"
+            )
+        lines.append("")
+
+    drift = analysis["drift_timeline"]
+    lines += [
+        "## Semantic drift",
         "",
-        "## Interpretation",
+        f"- Meanings whose dominant form changed across epochs: "
+        f"{drift['meanings_with_form_change']}",
         "",
-        conclusion,
-        "This measures an emergent public code, not whether a pretrained model reasons internally without natural language.",
-        "Raw model responses are intentionally excluded from the report; `events.jsonl` contains only validated public utterances and scored outcomes.",
+    ]
+
+    composition = analysis["composition"]
+    if composition["pairs"]["same_object"] or composition["pairs"]["same_count"]:
+        lines += [
+            "## Composition probe (quantity meanings)",
+            "",
+            f"- Token overlap, same object / different count: "
+            f"{composition['same_object_overlap']}",
+            f"- Token overlap, same count / different object: "
+            f"{composition['same_count_overlap']}",
+            f"- Token overlap, unrelated pairs: {composition['unrelated_overlap']}",
+            "",
+        ]
+
+    lines += ["## Dictionary of the evolved language", ""]
+    dialects = analysis["dialects"]
+    if not dialects:
+        lines.append("(no successful conventions were established)")
+        lines.append("")
+    for community, lexicon in dialects.items():
+        lines.append(f"### Community {community}")
+        lines.append("")
+        lines += ["| Meaning | Dominant form | Successful uses |", "| --- | --- | ---: |"]
+        for meaning, entry in lexicon.items():
+            lines.append(f"| `{meaning}` | `{entry['form']}` | {entry['uses']} |")
+        lines.append("")
+
+    lines += [
+        "## Interpretation notes",
         "",
-        "## Reproducibility",
-        "",
-        "- `summary.json` contains the full configuration and aggregated metrics.",
-        "- `events.jsonl` contains one scored interaction per line.",
-        "- `oasis.db` contains OASIS posts, likes, recommendations, and action traces.",
-    ])
+        "- This measures an emergent public code, not whether a pretrained "
+        "model reasons internally without natural language.",
+        "- Channel errors (unparseable model output) are excluded from accuracy "
+        "and never stored as cultural evidence.",
+        "- `events.jsonl`, `ecology.jsonl`, and `demography.jsonl` contain the "
+        "full public history; `analysis.json` holds the derived linguistics.",
+    ]
+
     path = directory / "report.md"
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return path
 
 
-def _percent(value: float | None) -> str:
-    return "n/a" if value is None else f"{value * 100:.1f}%"
-
-
-def _accuracy_conclusion(accuracy: float | None) -> str:
-    if accuracy is None:
-        return "No scored interactions were recorded."
-    if accuracy > CHANCE_ACCURACY:
-        return "Accuracy is above the chance baseline, consistent with useful conventions emerging in this run."
-    if accuracy == CHANCE_ACCURACY:
-        return "Accuracy matches chance; this run does not yet show useful shared conventions."
-    return "Accuracy is below chance; this run does not yet show reliable shared conventions."
+def _pct(value: float | None) -> str:
+    return "n/a" if value is None else f"{100 * value:.1f}%"
