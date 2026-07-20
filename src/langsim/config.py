@@ -39,6 +39,7 @@ class RunConfig:
     seed: int = 7
     models: tuple[str, ...] = ("auto",)
     budget: int = 0
+    concurrency: int = 8
     output_root: Path = Path("outputs")
 
     def __post_init__(self) -> None:
@@ -75,6 +76,8 @@ class RunConfig:
             raise ValueError("message_cost cannot be negative")
         if self.budget < 0:
             raise ValueError("budget cannot be negative (0 means unlimited)")
+        if not 1 <= self.concurrency <= 64:
+            raise ValueError("concurrency must be between 1 and 64")
         if any(not model.strip() for model in self.models):
             raise ValueError("models cannot contain empty model IDs")
 

@@ -16,7 +16,7 @@ def test_report_contains_chance_baseline_dictionary_and_channel_health(tmp_path)
             sender_model="model-a",
             listener_model="model-a",
             meaning="o:1:2:3",
-            utterance="ba kef",
+            utterance="bagi kolu",
             utterance_valid=True,
             utterance_reason=None,
             speaker_retries=0,
@@ -40,5 +40,6 @@ def test_report_contains_chance_baseline_dictionary_and_channel_health(tmp_path)
     assert "chance: 25.0%" in report
     assert "Clean-channel rate: 100.0%" in report
     assert "Dictionary of the evolved language" in report
-    assert "`o:1:2:3`" in report and "`ba kef`" in report
+    assert "`o:1:2:3`" in report and "`bagi kolu`" in report
+    assert "Lexical ambiguity" in report
     assert (tmp_path / "analysis.json").is_file()

@@ -78,15 +78,16 @@ def _echo_trial(client: ChatClient, model_id: str, value: int) -> bool:
 def _utterance_trial(
     client: ChatClient, model_id: str, validator: LanguageValidator, trial: int
 ) -> bool:
-    inventory = " ".join(sorted(validator.tokens))
+    syllabary = " ".join(validator.syllables)
     messages = [
         {
             "role": "system",
             "content": (
-                "You are a speaker in a cooperative reference game. Your public "
-                "message must be an invented-language utterance of "
-                f"{validator.min_tokens} to {validator.max_tokens} space-separated "
-                f"tokens, each drawn only from this inventory: {inventory}. "
+                "You are a speaker in a cooperative reference game. Build each "
+                "word by joining 1-3 syllables from this syllabary with no "
+                f"spaces inside a word: {syllabary}\n"
+                f"An utterance is {validator.min_words} to {validator.max_words} "
+                "such words separated by single spaces. "
                 'Reply with exactly one JSON object: {"utterance": "..."}.'
             ),
         },
@@ -105,7 +106,7 @@ def _utterance_trial(
         raise
     except OpenRouterError:
         return False
-    candidate = extract_utterance(response, validator.tokens, validator.max_tokens)
+    candidate = extract_utterance(response, validator, validator.max_words)
     return validator.validate(candidate).accepted
 
 

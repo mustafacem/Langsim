@@ -14,7 +14,7 @@ def _event(**overrides) -> dict:
         sender_model="m",
         listener_model="m",
         meaning="o:1:1:1",
-        utterance="ba",
+        utterance="bagi",
         utterance_valid=True,
         utterance_reason=None,
         speaker_retries=0,
@@ -46,13 +46,13 @@ def test_dialects_and_intelligibility_split_by_community(tmp_path) -> None:
         [
             _event(),
             _event(),
-            _event(sender_community=1, listener_community=1, utterance="kef zu"),
+            _event(sender_community=1, listener_community=1, utterance="kolu mina"),
             _event(sender_community=0, listener_community=1, success=False),
         ],
     )
     result = analyze(tmp_path)
-    assert result["dialects"]["0"]["o:1:1:1"]["form"] == "ba"
-    assert result["dialects"]["1"]["o:1:1:1"]["form"] == "kef zu"
+    assert result["dialects"]["0"]["o:1:1:1"]["form"] == "bagi"
+    assert result["dialects"]["1"]["o:1:1:1"]["form"] == "kolu mina"
     assert result["intelligibility"]["0->0"]["accuracy"] == 1.0
     assert result["intelligibility"]["0->1"]["accuracy"] == 0.0
 
@@ -61,10 +61,10 @@ def test_drift_timeline_flags_a_dominant_form_change(tmp_path) -> None:
     _write_events(
         tmp_path,
         [
-            _event(epoch=0, utterance="ba"),
-            _event(epoch=1, utterance="ba"),
-            _event(epoch=7, utterance="zu"),
-            _event(epoch=8, utterance="zu"),
+            _event(epoch=0, utterance="bagi"),
+            _event(epoch=1, utterance="bagi"),
+            _event(epoch=7, utterance="mina"),
+            _event(epoch=8, utterance="mina"),
         ],
     )
     result = analyze(tmp_path)
@@ -76,10 +76,10 @@ def test_topographic_similarity_is_positive_for_compositional_toy_lexicon(tmp_pa
     _write_events(
         tmp_path,
         [
-            _event(meaning="o:1:1:1", utterance="ba de"),
-            _event(meaning="o:1:1:2", utterance="ba gi"),
-            _event(meaning="o:3:4:1", utterance="kef zu"),
-            _event(meaning="o:3:4:2", utterance="kef mi"),
+            _event(meaning="o:1:1:1", utterance="bagi de"),
+            _event(meaning="o:1:1:2", utterance="bagi gi"),
+            _event(meaning="o:3:4:1", utterance="kolu mina"),
+            _event(meaning="o:3:4:2", utterance="kolu mi"),
         ],
     )
     result = analyze(tmp_path)
@@ -91,10 +91,10 @@ def test_composition_probe_scores_shared_tokens(tmp_path) -> None:
     _write_events(
         tmp_path,
         [
-            _event(meaning="q:o:1:1:1*1", utterance="ba de"),
-            _event(meaning="q:o:1:1:1*2", utterance="ba gi"),
-            _event(meaning="q:o:2:2:2*1", utterance="zu de"),
-            _event(meaning="q:o:2:2:2*3", utterance="zu mi"),
+            _event(meaning="q:o:1:1:1*1", utterance="bagi de"),
+            _event(meaning="q:o:1:1:1*2", utterance="bagi gi"),
+            _event(meaning="q:o:2:2:2*1", utterance="mina de"),
+            _event(meaning="q:o:2:2:2*3", utterance="mina mi"),
         ],
     )
     result = analyze(tmp_path)

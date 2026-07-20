@@ -18,6 +18,13 @@ SENDER_FAILURE_COST = 0.05
 LISTENER_SUCCESS_REWARD = 0.15
 PRESTIGE_FLOOR = 0.1
 
+# Reusing a form already established for a different meaning is punished even
+# when the listener happens to guess right. Without this, a lucky homonym pays
+# as well as a distinctive form, and the lexicon collapses onto a few strings
+# that mean everything and therefore distinguish nothing.
+HOMONYM_ENERGY_PENALTY = 0.35
+HOMONYM_PRESTIGE_PENALTY = 0.5
+
 
 @dataclass(frozen=True)
 class Example:
@@ -56,21 +63,45 @@ class Agent:
                 mapping.setdefault(example.meaning, Counter())[example.utterance] += 1
         return mapping
 
-    def render_context(self, limit: int = 10) -> str:
-        """Public evidence for prompts: the proven lexicon first, then recents."""
+    def proven_form(self, meaning: str) -> str | None:
+        forms = self.lexicon().get(meaning)
+        return forms.most_common(1)[0][0] if forms else None
+
+    def taken_forms(self, exclude_meaning: str) -> dict[str, str]:
+        """Forms already proven for some *other* meaning -> that meaning."""
+        taken: dict[str, str] = {}
+        for meaning, forms in self.lexicon().items():
+            if meaning == exclude_meaning:
+                continue
+            for form in forms:
+                taken.setdefault(form, meaning)
+        return taken
+
+    def render_context(self, meaning: str, limit: int = 8) -> str:
+        """Public evidence for prompts, split into reuse vs avoid.
+
+        The speaker is shown the one form it should repeat and the forms it
+        must not collide with, rather than an undifferentiated list it can
+        copy the first line of.
+        """
         lines: list[str] = []
-        for meaning, forms in sorted(self.lexicon().items()):
-            form, count = forms.most_common(1)[0]
-            lines.append(f"meaning=[{meaning}] proven_form=[{form}] wins={count}")
+        proven = self.proven_form(meaning)
+        if proven:
+            lines.append(f"THIS meaning already has a proven form: [{proven}] — reuse it exactly.")
+        taken = self.taken_forms(meaning)
+        if taken:
+            listed = list(taken.items())[:limit]
+            lines.append("Forms already taken by OTHER meanings — do not reuse these:")
+            lines.extend(f"  [{form}] = {other}" for form, other in listed)
         if not lines:
             recent = self.examples[-limit:]
-            lines = [
-                f"meaning=[{item.meaning}] form=[{item.utterance}] outcome={int(item.success)}"
-                for item in recent
-            ]
-        if not lines:
-            return "(no public examples yet)"
-        return "\n".join(lines[-limit:])
+            if recent:
+                lines.append("Recent public attempts:")
+                lines.extend(
+                    f"  meaning={item.meaning} form=[{item.utterance}] outcome={int(item.success)}"
+                    for item in recent
+                )
+        return "\n".join(lines) if lines else "(no public examples yet)"
 
 
 class Population:
@@ -126,6 +157,23 @@ class Population:
             ]
         return sender, rng.choice(candidates)
 
+    def community_lexicon(self, community: int) -> dict[str, Counter[str]]:
+        """Pooled successful form counts across a community's members."""
+        pooled: dict[str, Counter[str]] = {}
+        for agent in self.agents.values():
+            if agent.community != community:
+                continue
+            for meaning, forms in agent.lexicon().items():
+                pooled.setdefault(meaning, Counter()).update(forms)
+        return pooled
+
+    def is_homonym(self, community: int, utterance: str, meaning: str) -> str | None:
+        """The other meaning this form is already established for, if any."""
+        for other_meaning, forms in self.community_lexicon(community).items():
+            if other_meaning != meaning and utterance in forms:
+                return other_meaning
+        return None
+
     def record_interaction(
         self,
         sender_id: int,
@@ -133,12 +181,16 @@ class Population:
         example: Example,
         success: bool,
         evidence: bool = True,
+        homonym_of: str | None = None,
     ) -> float:
         """Apply energy/prestige economics; return the sender's energy delta.
 
         With `evidence=False` (a listener channel error) the sender still pays
         for the message, but nothing is stored as cultural evidence and no
         prestige moves: a transport failure says nothing about the form.
+
+        `homonym_of` names another meaning this form already denotes; the
+        speaker is charged for the collision whether or not it got lucky.
         """
         sender = self[sender_id]
         listener = self[listener_id]
@@ -151,8 +203,12 @@ class Population:
         delta = (
             SENDER_SUCCESS_REWARD if success else -SENDER_FAILURE_COST
         ) - message_cost
+        prestige_delta = 1.0 if success else -0.1
+        if homonym_of is not None:
+            delta -= HOMONYM_ENERGY_PENALTY
+            prestige_delta -= HOMONYM_PRESTIGE_PENALTY
         sender.energy += delta
-        sender.prestige = max(PRESTIGE_FLOOR, sender.prestige + (1.0 if success else -0.1))
+        sender.prestige = max(PRESTIGE_FLOOR, sender.prestige + prestige_delta)
         if success:
             listener.energy += LISTENER_SUCCESS_REWARD
         return delta

@@ -28,7 +28,7 @@ def test_checkpoint_round_trips_world_population_and_rng(tmp_path) -> None:
     runner.population[2].observe(
         Example(
             meaning="o:1:1:1",
-            utterance="ba kef",
+            utterance="bagi kolu",
             success=True,
             speaker_id=2,
             epoch=0,

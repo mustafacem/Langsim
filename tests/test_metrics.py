@@ -12,7 +12,7 @@ def _event(**overrides) -> InteractionEvent:
         sender_model="m",
         listener_model="m",
         meaning="o:1:2:3",
-        utterance="ba kef",
+        utterance="bagi kolu",
         utterance_valid=True,
         utterance_reason=None,
         speaker_retries=0,
@@ -61,9 +61,9 @@ def test_channel_errors_are_excluded_from_clean_accuracy(tmp_path) -> None:
 
 def test_convention_consistency_uses_modal_share(tmp_path) -> None:
     metrics = Metrics(tmp_path)
-    metrics.add(_event(utterance="ba kef"))
-    metrics.add(_event(utterance="ba kef"))
-    metrics.add(_event(utterance="zu"))
+    metrics.add(_event(utterance="bagi kolu"))
+    metrics.add(_event(utterance="bagi kolu"))
+    metrics.add(_event(utterance="mina"))
     summary = metrics.summary()
     assert summary["convention_consistency"] == round(2 / 3, 4)
 
@@ -81,7 +81,7 @@ def test_events_stream_to_disk_and_reload(tmp_path) -> None:
 def test_zipf_correlation_is_negative_when_frequent_tokens_are_short(tmp_path) -> None:
     metrics = Metrics(tmp_path)
     for _ in range(30):
-        metrics.add(_event(utterance="ba"))
-    metrics.add(_event(utterance="kef mop ril"))
+        metrics.add(_event(utterance="bagi"))
+    metrics.add(_event(utterance="kolu tinsa vonka"))
     value = metrics.summary()["zipf_frequency_length_r"]
     assert value is not None and value < 0

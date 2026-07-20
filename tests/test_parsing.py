@@ -1,9 +1,11 @@
 import pytest
 
+from langsim.language import LanguageValidator
 from langsim.parsing import extract_choice, extract_utterance, parse_json_object
 
 
-INVENTORY = ("ba", "kef", "zu", "mi")
+# A tiny closed syllabary keeps these cases readable.
+VALIDATOR = LanguageValidator(syllables=("ba", "kef", "zu", "mi"), max_words=6)
 
 
 def test_json_parser_skips_non_json_braces_before_the_answer() -> None:
@@ -17,17 +19,22 @@ def test_json_parser_raises_without_an_object() -> None:
 
 
 def test_utterance_extraction_prefers_the_json_value() -> None:
-    text = 'ba kef\n{"utterance": "zu mi"}'
-    assert extract_utterance(text, INVENTORY, 10) == "zu mi"
+    text = 'bakef\n{"utterance": "zumi"}'
+    assert extract_utterance(text, VALIDATOR, 6) == "zumi"
 
 
-def test_utterance_extraction_recovers_a_bare_inventory_line() -> None:
-    text = "Sure! Here is my message:\nBA kef zu\nHope that helps."
-    assert extract_utterance(text, INVENTORY, 10) == "ba kef zu"
+def test_utterance_extraction_recovers_a_bare_line_of_well_formed_words() -> None:
+    text = "Sure! Here is my message:\nBAkef zumi\nHope that helps."
+    assert extract_utterance(text, VALIDATOR, 6) == "bakef zumi"
 
 
 def test_utterance_extraction_never_accepts_prose() -> None:
-    assert extract_utterance("the target is red", INVENTORY, 10) is None
+    assert extract_utterance("the target is red", VALIDATOR, 6) is None
+    assert extract_utterance("I cannot comply with that", VALIDATOR, 6) is None
+
+
+def test_utterance_extraction_rejects_unspellable_words() -> None:
+    assert extract_utterance("xyzzy plugh", VALIDATOR, 6) is None
 
 
 def test_choice_extraction_reads_json_then_falls_back_to_pattern() -> None:

@@ -21,7 +21,7 @@ class EchoClient:
         if '"echo"' in messages[0]["content"]:
             value = messages[-1]["content"].split()[-1].rstrip(".")
             return json.dumps({"echo": int(value)})
-        return json.dumps({"utterance": "ba kef"})
+        return json.dumps({"utterance": "bagi kolu"})
 
     def free_text_candidates(self, limit=8):
         return [SelectedModel(model_id, 1000) for model_id in self.catalog][:limit]

@@ -7,7 +7,7 @@ from langsim.population import Example, Population
 def _example(meaning: str = "o:1:1:1", success: bool = True, epoch: int = 0) -> Example:
     return Example(
         meaning=meaning,
-        utterance="ba kef",
+        utterance="bagi kolu",
         success=success,
         speaker_id=0,
         epoch=epoch,
@@ -46,6 +46,46 @@ def test_successful_interaction_feeds_energy_prestige_and_evidence() -> None:
     assert population[0].examples == [example]
     assert population[1].examples == [example]
     assert population[0].prestige > 1.0
+
+
+def test_homonym_is_penalised_even_when_the_listener_guesses_right() -> None:
+    population = Population(_config())
+    honest = population.record_interaction(
+        0, 1, _example(meaning="o:1:1:1"), success=True
+    )
+    population_two = Population(_config())
+    collided = population_two.record_interaction(
+        0, 1, _example(meaning="o:9:9:9"), success=True, homonym_of="o:1:1:1"
+    )
+    assert collided < honest
+    assert population_two[0].prestige < population[0].prestige
+
+
+def test_is_homonym_detects_a_form_already_owned_by_another_meaning() -> None:
+    population = Population(_config(population_size=8, communities=1))
+    population.record_interaction(0, 1, _example(meaning="o:1:1:1"), success=True)
+    community = population[0].community
+    assert population.is_homonym(community, "bagi kolu", "o:2:2:2") == "o:1:1:1"
+    # The same form for its own meaning is reuse, not collision.
+    assert population.is_homonym(community, "bagi kolu", "o:1:1:1") is None
+
+
+def test_render_context_separates_the_form_to_reuse_from_forms_to_avoid() -> None:
+    population = Population(_config())
+    agent = population[0]
+    agent.observe(_example(meaning="o:1:1:1"), 30)
+    agent.observe(
+        Example(
+            meaning="o:2:2:2", utterance="mina ri", success=True,
+            speaker_id=0, epoch=0, kind="reference",
+        ),
+        30,
+    )
+    context = agent.render_context("o:1:1:1")
+    assert "reuse it exactly" in context
+    assert "bagi kolu" in context           # proven for this meaning
+    assert "do not reuse" in context
+    assert "mina ri" in context             # taken by another meaning
 
 
 def test_channel_errors_charge_the_sender_but_leave_no_evidence() -> None:

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any, Iterable
+from typing import Any
 
 
 def parse_json_object(text: str) -> dict[str, Any]:
@@ -31,14 +31,13 @@ def parse_json_object(text: str) -> dict[str, Any]:
     raise ValueError("No JSON object in model response")
 
 
-def extract_utterance(text: str, inventory: Iterable[str], max_tokens: int) -> str | None:
-    """Best-effort recovery of an inventory-only utterance from model text.
+def extract_utterance(text: str, validator: Any, max_words: int) -> str | None:
+    """Best-effort recovery of a well-formed utterance from model text.
 
     Preference order: a JSON `utterance` value, then the first line whose
-    alphabetic tokens all belong to the inventory. Prose lines fail the
-    all-tokens test, so English cannot leak through this path.
+    words the validator accepts outright. Prose lines fail validation, so
+    English cannot leak through this path.
     """
-    tokens = frozenset(inventory)
     try:
         candidate = parse_json_object(text).get("utterance")
         if isinstance(candidate, str) and candidate.strip():
@@ -47,8 +46,11 @@ def extract_utterance(text: str, inventory: Iterable[str], max_tokens: int) -> s
         pass
     for line in text.splitlines():
         words = re.findall(r"[a-z]+", line.lower())
-        if 1 <= len(words) <= max_tokens and all(word in tokens for word in words):
-            return " ".join(words)
+        if not 1 <= len(words) <= max_words:
+            continue
+        candidate = " ".join(words)
+        if validator.validate(candidate).accepted:
+            return candidate
     return None
 
 

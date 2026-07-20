@@ -35,10 +35,10 @@ def _agent():
 
 
 def test_speaker_accepts_valid_json_utterance_first_try() -> None:
-    client = ScriptedClient(['{"utterance": "ba kef"}'])
+    client = ScriptedClient(['{"utterance": "bagi kolu"}'])
     policy = SpeakerPolicy(client, LanguageValidator())
     decision = policy.produce(_agent(), _episode(), "m", Random(1))
-    assert decision.valid and decision.utterance == "ba kef"
+    assert decision.valid and decision.utterance == "bagi kolu"
     assert decision.retries == 0 and not decision.channel_error
 
 
@@ -52,10 +52,10 @@ def test_speaker_retries_once_then_reports_channel_error() -> None:
 
 
 def test_speaker_recovers_bare_utterance_line_without_json() -> None:
-    client = ScriptedClient(["My answer:\nba kef zu"])
+    client = ScriptedClient(["My answer:\nbagi kolu mina"])
     policy = SpeakerPolicy(client, LanguageValidator())
     decision = policy.produce(_agent(), _episode(), "m", Random(1))
-    assert decision.valid and decision.utterance == "ba kef zu"
+    assert decision.valid and decision.utterance == "bagi kolu mina"
 
 
 def test_speaker_maps_transport_failure_to_channel_error() -> None:
@@ -68,7 +68,7 @@ def test_speaker_maps_transport_failure_to_channel_error() -> None:
 def test_listener_parses_choice_with_retry() -> None:
     client = ScriptedClient(["unhelpful text", '{"choice": "c3"}'])
     policy = ListenerPolicy(client)
-    decision = policy.choose(_agent(), _episode(), "ba kef", "m")
+    decision = policy.choose(_agent(), _episode(), "bagi kolu", "m")
     assert decision.valid and decision.choice == "c3"
     assert decision.retries == 1
 
@@ -76,5 +76,5 @@ def test_listener_parses_choice_with_retry() -> None:
 def test_listener_gives_up_cleanly_after_two_bad_replies() -> None:
     client = ScriptedClient(["nope", "still nope"])
     policy = ListenerPolicy(client)
-    decision = policy.choose(_agent(), _episode(), "ba kef", "m")
+    decision = policy.choose(_agent(), _episode(), "bagi kolu", "m")
     assert not decision.valid and decision.channel_error

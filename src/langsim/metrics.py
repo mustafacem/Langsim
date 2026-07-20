@@ -40,6 +40,8 @@ class InteractionEvent:
     chance: float
     post_id: int | None
     energy_delta_sender: float
+    homonym_of: str | None = None
+    word_complexity: float | None = None
 
 
 class Metrics:
@@ -89,6 +91,13 @@ class Metrics:
             "top_tokens": vocabulary.most_common(10),
             "zipf_frequency_length_r": _zipf_correlation(vocabulary),
             "convention_consistency": _convention_consistency(clean),
+            "mean_word_complexity": _mean(
+                [e.word_complexity for e in published if e.word_complexity]
+            ),
+            "homonym_rate": _ratio(
+                sum(1 for e in published if e.homonym_of), len(published)
+            ),
+            "ambiguity": _ambiguity(clean),
             "invalid_utterance_reasons": Counter(
                 event.utterance_reason
                 for event in events
@@ -140,6 +149,31 @@ def _accuracy_block(events: list[InteractionEvent]) -> dict[str, Any]:
         "chance_baseline": _mean([event.chance for event in clean]),
         "speaker_valid_rate": _ratio(len(published), len(events)),
         "mean_message_length": _mean(lengths),
+    }
+
+
+def _ambiguity(clean: list[InteractionEvent]) -> dict[str, Any]:
+    """How much of the successful lexicon is carried by overloaded forms.
+
+    This is the measure that exposed the earlier collapse, where a handful of
+    forms served eleven meanings apiece and accuracy stalled near chance.
+    """
+    form_to_meanings: dict[str, set[str]] = {}
+    for event in clean:
+        if event.success and event.utterance:
+            form_to_meanings.setdefault(event.utterance, set()).add(event.meaning)
+    if not form_to_meanings:
+        return {"forms": 0, "overloaded_forms": 0, "overloaded_link_share": None,
+                "max_meanings_per_form": 0, "mean_meanings_per_form": None}
+    sizes = [len(meanings) for meanings in form_to_meanings.values()]
+    links = sum(sizes)
+    overloaded = sum(size for size in sizes if size > 1)
+    return {
+        "forms": len(form_to_meanings),
+        "overloaded_forms": sum(1 for size in sizes if size > 1),
+        "overloaded_link_share": round(overloaded / links, 4) if links else None,
+        "max_meanings_per_form": max(sizes),
+        "mean_meanings_per_form": round(links / len(sizes), 3),
     }
 
 

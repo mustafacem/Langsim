@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+from collections import Counter
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -99,6 +100,89 @@ class OasisSocialLayer:
                 )
             await self.env.step(wave)
             pending = remaining
+
+    async def publish_batch(self, posts: dict[int, list[str]]) -> None:
+        """Publish every agent's posts for an epoch in a single step.
+
+        OASIS accepts a list of actions per agent and refreshes its
+        recommendation table once per step, so a whole epoch costs one refresh
+        instead of one per post.
+        """
+        self._require_started()
+        if not posts:
+            return
+        actions: dict[Any, Any] = {}
+        for sender_id, utterances in posts.items():
+            agent = self.env.agent_graph.get_agent(sender_id)
+            actions[agent] = [
+                self._manual_action(
+                    action_type=self._action_type.CREATE_POST,
+                    action_args={"content": utterance},
+                )
+                for utterance in utterances
+            ]
+        await self.env.step(actions)
+
+    def resolve_post_ids(self, posts: dict[int, list[str]]) -> dict[int, list[int]]:
+        """Map each agent's just-published utterances back to post ids.
+
+        Identical content from one agent is disambiguated by taking the most
+        recent ids in ascending order, matching the order they were sent.
+        """
+        self._require_started()
+        resolved: dict[int, list[int]] = {}
+        with sqlite3.connect(self.db_path) as connection:
+            for sender_id, utterances in posts.items():
+                wanted = Counter(utterances)
+                found: dict[str, list[int]] = {}
+                for content, count in wanted.items():
+                    rows = connection.execute(
+                        "SELECT post_id FROM post WHERE user_id = ? AND content = ? "
+                        "ORDER BY post_id DESC LIMIT ?",
+                        (sender_id, content, count),
+                    ).fetchall()
+                    found[content] = sorted(int(row[0]) for row in rows)
+                ordered: list[int] = []
+                cursors: dict[str, int] = {}
+                for utterance in utterances:
+                    index = cursors.get(utterance, 0)
+                    cursors[utterance] = index + 1
+                    ids = found.get(utterance, [])
+                    ordered.append(ids[index] if index < len(ids) else None)
+                resolved[sender_id] = ordered
+        return resolved
+
+    async def comment_batch(self, comments: dict[int, list[tuple[int, str]]]) -> None:
+        self._require_started()
+        if not comments:
+            return
+        actions: dict[Any, Any] = {}
+        for listener_id, items in comments.items():
+            agent = self.env.agent_graph.get_agent(listener_id)
+            actions[agent] = [
+                self._manual_action(
+                    action_type=self._action_type.CREATE_COMMENT,
+                    action_args={"post_id": post_id, "content": content},
+                )
+                for post_id, content in items
+            ]
+        await self.env.step(actions)
+
+    async def like_batch(self, likes: dict[int, list[int]]) -> None:
+        self._require_started()
+        if not likes:
+            return
+        actions: dict[Any, Any] = {}
+        for listener_id, post_ids in likes.items():
+            agent = self.env.agent_graph.get_agent(listener_id)
+            actions[agent] = [
+                self._manual_action(
+                    action_type=self._action_type.LIKE_POST,
+                    action_args={"post_id": post_id},
+                )
+                for post_id in post_ids
+            ]
+        await self.env.step(actions)
 
     async def publish(self, sender_id: int, utterance: str) -> int:
         self._require_started()

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import dataclass
 from random import Random
@@ -15,7 +16,7 @@ from .world import Episode
 
 logger = logging.getLogger("langsim.policies")
 
-SPEAKER_MAX_TOKENS = 128
+SPEAKER_MAX_TOKENS = 160
 LISTENER_MAX_TOKENS = 96
 
 
@@ -41,41 +42,46 @@ class SpeakerPolicy:
         self.client = client
         self.validator = validator
 
-    def produce(
-        self, agent: Agent, episode: Episode, model: str, rng: Random
-    ) -> UtteranceDecision:
-        # The inventory is shown in a per-call shuffled order: a stable sorted
-        # listing taught earlier models to echo its prefix for every meaning.
-        inventory = list(self.validator.tokens)
-        rng.shuffle(inventory)
+    def prompt(self, agent: Agent, episode: Episode, rng: Random) -> list[dict[str, str]]:
+        syllables = self.validator.sample_syllables(rng)
         system = (
-            "You are a speaker in a repeated cooperative reference game. Your "
-            "public message must be an invented-language utterance of "
-            f"{self.validator.min_tokens} to {self.validator.max_tokens} "
-            "space-separated tokens, each drawn only from this inventory "
-            f"(order is arbitrary): {' '.join(inventory)}. "
-            "Consistency wins the game: if your evidence shows a proven form for "
-            "this exact meaning, repeat it exactly. Otherwise coin a short new "
-            "utterance that you could reuse for this meaning forever, and that "
-            "differs clearly from forms proven for other meanings. "
+            "You are a speaker in a repeated cooperative reference game played "
+            "in an invented language.\n"
+            "WORD FORMATION: build each word by joining 1-3 syllables from this "
+            f"syllabary, with no spaces inside a word: {' '.join(syllables)}\n"
+            f"An utterance is {self.validator.min_words}-{self.validator.max_words} "
+            "such words separated by single spaces. Example shape: "
+            "'bakren tulom' (two words of two syllables each).\n"
+            "THE ONE RULE THAT WINS: one meaning, one form. Reuse the proven "
+            "form for this exact meaning; never reuse a form listed as taken by "
+            "another meaning. A form that names several meanings is worthless "
+            "because your partner cannot tell them apart.\n"
+            "Related meanings may share a syllable to mark what they share, but "
+            "each distinct meaning needs its own distinguishable word.\n"
             'Reply with exactly one JSON object: {"utterance": "..."}.'
         )
         user = (
             f"Secret target meaning: [{episode.sender_observation()}] "
             f"(task type: {episode.kind}).\n"
-            "Your public evidence so far:\n"
-            f"{agent.render_context()}\n"
-            "Produce the public utterance now."
+            f"{agent.render_context(episode.target_signature)}\n"
+            "Give the public utterance now."
         )
-        reminder = (
-            "Your previous reply was not a valid utterance. Reply with only "
-            '{"utterance": "..."} using inventory tokens.'
-        )
-        retries = 0
-        messages = [
+        return [
             {"role": "system", "content": system},
             {"role": "user", "content": user},
         ]
+
+    def produce(
+        self, agent: Agent, episode: Episode, model: str, rng: Random
+    ) -> UtteranceDecision:
+        messages = self.prompt(agent, episode, rng)
+        reminder = (
+            "That reply was not usable. Reply with only "
+            '{"utterance": "..."} where the words are built from the syllabary.'
+        )
+        retries = 0
+        candidate: str | None = None
+        validation = self.validator.validate(None)
         for attempt in range(2):
             try:
                 response = self.client.complete(messages, model, SPEAKER_MAX_TOKENS)
@@ -85,18 +91,21 @@ class SpeakerPolicy:
                 logger.warning("speaker call failed for %s: %s", model, error)
                 return UtteranceDecision(None, False, "model_error", True, retries)
             candidate = extract_utterance(
-                response, self.validator.tokens, self.validator.max_tokens
+                response, self.validator, self.validator.max_words
             )
             validation = self.validator.validate(candidate)
             if validation.accepted:
-                return UtteranceDecision(
-                    validation.utterance, True, None, False, retries
-                )
+                return UtteranceDecision(validation.utterance, True, None, False, retries)
             if attempt == 0:
                 retries += 1
                 messages = messages + [{"role": "user", "content": reminder}]
         reason = validation.reason if candidate is not None else "unparseable"
         return UtteranceDecision(None, False, reason, True, retries)
+
+    async def produce_async(
+        self, agent: Agent, episode: Episode, model: str, rng: Random
+    ) -> UtteranceDecision:
+        return await asyncio.to_thread(self.produce, agent, episode, model, rng)
 
 
 class ListenerPolicy:
@@ -109,22 +118,21 @@ class ListenerPolicy:
         count = len(episode.candidates)
         system = (
             "You are a listener in a repeated cooperative reference game played "
-            "in an invented language. Treat proven form-meaning pairs in your "
-            "evidence as reliable lexical knowledge; match the message against "
-            "them before guessing. Reply with exactly one JSON object: "
-            '{"choice": "cN"} where cN is one of '
+            "in an invented language. Words are built from syllables; meanings "
+            "that share syllables are often related. Match the message against "
+            "the form-meaning pairs you have already seen before guessing. "
+            'Reply with exactly one JSON object: {"choice": "cN"} where cN is one of '
             + ", ".join(f"c{index}" for index in range(count))
             + "."
         )
         user = (
             f"Public message: [{utterance}] (task type: {episode.kind}).\n"
             f"Candidate meanings: {episode.receiver_observation()}\n"
-            "Your public evidence so far:\n"
-            f"{agent.render_context()}\n"
+            f"{agent.render_context(episode.target_signature)}\n"
             "Choose now."
         )
         reminder = (
-            'Your previous reply was not a valid choice. Reply with only {"choice": "cN"}.'
+            'That reply was not usable. Reply with only {"choice": "cN"}.'
         )
         retries = 0
         messages = [
@@ -146,3 +154,8 @@ class ListenerPolicy:
                 retries += 1
                 messages = messages + [{"role": "user", "content": reminder}]
         return ChoiceDecision(None, False, True, retries)
+
+    async def choose_async(
+        self, agent: Agent, episode: Episode, utterance: str, model: str
+    ) -> ChoiceDecision:
+        return await asyncio.to_thread(self.choose, agent, episode, utterance, model)

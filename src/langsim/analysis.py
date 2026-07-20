@@ -40,7 +40,145 @@ def analyze(run_directory: Path) -> dict[str, Any]:
         "drift_timeline": _drift_timeline(successful),
         "topographic_similarity_r": _topographic_similarity(successful),
         "composition": _composition_probe(successful),
+        "morphology": _morphology(successful),
+        "interactions": _interaction_dynamics(events, clean),
+        "trajectory": _trajectory(clean),
     }
+
+
+# -- morphology -----------------------------------------------------------
+
+
+def _morphology(successful: list[dict[str, Any]]) -> dict[str, Any]:
+    """Do meanings that share features share syllables?
+
+    A syllable that recurs across related meanings is the beginning of
+    morphology: a piece of a word carrying part of the meaning.
+    """
+    from .language import LanguageValidator
+
+    validator = LanguageValidator()
+    lexicon: dict[str, Counter[str]] = {}
+    for event in successful:
+        lexicon.setdefault(event["meaning"], Counter())[event["utterance"]] += 1
+    modal = {m: forms.most_common(1)[0][0] for m, forms in lexicon.items()}
+
+    def syllables(form: str) -> set[str]:
+        found: set[str] = set()
+        for word in form.split():
+            found.update(validator.segment(word) or ())
+        return found
+
+    related: list[float] = []
+    unrelated: list[float] = []
+    for one, two in combinations(sorted(modal), 2):
+        distance = _meaning_distance(one, two)
+        if distance is None:
+            continue
+        overlap = _jaccard(syllables(modal[one]), syllables(modal[two]))
+        (related if distance <= 1 else unrelated).append(overlap)
+
+    counts = Counter()
+    for form in modal.values():
+        counts.update(syllables(form))
+    return {
+        "distinct_syllables_used": len(counts),
+        "top_syllables": counts.most_common(10),
+        "syllable_overlap_related_meanings": _mean(related),
+        "syllable_overlap_unrelated_meanings": _mean(unrelated),
+        "pairs": {"related": len(related), "unrelated": len(unrelated)},
+    }
+
+
+# -- agent interaction dynamics -------------------------------------------
+
+
+def _interaction_dynamics(
+    events: list[dict[str, Any]], clean: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """Who talked to whom, who succeeded, and whose coinages spread."""
+    spoke = Counter(event["sender_id"] for event in events)
+    heard = Counter(event["listener_id"] for event in events)
+    wins = Counter(event["sender_id"] for event in clean if event["success"])
+
+    # A speaker's influence: distinct other agents who later used a form this
+    # speaker was the first to utter.
+    first_use: dict[str, tuple[int, int]] = {}
+    for event in sorted(events, key=lambda e: (e["epoch"], e.get("post_id") or 0)):
+        form = event.get("utterance")
+        if form and form not in first_use:
+            first_use[form] = (event["sender_id"], event["epoch"])
+    adopters: dict[int, set[int]] = {}
+    for event in events:
+        form = event.get("utterance")
+        if not form:
+            continue
+        originator, _ = first_use[form]
+        if event["sender_id"] != originator:
+            adopters.setdefault(originator, set()).add(event["sender_id"])
+
+    influence = sorted(
+        ((len(users), agent) for agent, users in adopters.items()), reverse=True
+    )
+    pairs = Counter(
+        (event["sender_id"], event["listener_id"]) for event in events
+    )
+    return {
+        "distinct_speakers": len(spoke),
+        "busiest_speakers": [
+            {"agent": agent, "spoke": count, "wins": wins.get(agent, 0)}
+            for agent, count in spoke.most_common(10)
+        ],
+        "most_influential": [
+            {
+                "agent": agent,
+                "adopters": count,
+                "forms_originated": sum(
+                    1 for f, (a, _) in first_use.items() if a == agent
+                ),
+            }
+            for count, agent in influence[:10]
+        ],
+        "busiest_pairs": [
+            {"sender": s, "listener": l, "interactions": n}
+            for (s, l), n in pairs.most_common(8)
+        ],
+        "mean_partners_per_agent": round(
+            sum(len({e["listener_id"] for e in events if e["sender_id"] == a})
+                for a in spoke) / len(spoke), 2
+        ) if spoke else None,
+        "listener_load_spread": {
+            "min": min(heard.values()) if heard else None,
+            "max": max(heard.values()) if heard else None,
+        },
+    }
+
+
+def _trajectory(clean: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Per-epoch accuracy, ambiguity, and word complexity."""
+    rows: list[dict[str, Any]] = []
+    for epoch in sorted({event["epoch"] for event in clean}):
+        window = [event for event in clean if event["epoch"] == epoch]
+        wins = [event for event in window if event["success"]]
+        forms: dict[str, set[str]] = {}
+        for event in wins:
+            forms.setdefault(event["utterance"], set()).add(event["meaning"])
+        sizes = [len(m) for m in forms.values()]
+        complexities = [
+            event["word_complexity"] for event in window
+            if event.get("word_complexity")
+        ]
+        rows.append(
+            {
+                "epoch": epoch,
+                "interactions": len(window),
+                "accuracy": round(len(wins) / len(window), 4) if window else None,
+                "distinct_successful_forms": len(forms),
+                "max_meanings_per_form": max(sizes) if sizes else 0,
+                "mean_word_complexity": _mean(complexities),
+            }
+        )
+    return rows
 
 
 def write_analysis(run_directory: Path) -> dict[str, Any]:
