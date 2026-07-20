@@ -42,6 +42,7 @@ class InteractionEvent:
     energy_delta_sender: float
     homonym_of: str | None = None
     word_complexity: float | None = None
+    novel: bool = False
 
 
 class Metrics:
@@ -98,6 +99,8 @@ class Metrics:
                 sum(1 for e in published if e.homonym_of), len(published)
             ),
             "ambiguity": _ambiguity(clean),
+            "novelty_rate": _ratio(sum(event.novel for event in published), len(published)),
+            "convergence": _convergence(clean),
             "invalid_utterance_reasons": Counter(
                 event.utterance_reason
                 for event in events
@@ -174,6 +177,42 @@ def _ambiguity(clean: list[InteractionEvent]) -> dict[str, Any]:
         "overloaded_link_share": round(overloaded / links, 4) if links else None,
         "max_meanings_per_form": max(sizes),
         "mean_meanings_per_form": round(links / len(sizes), 3),
+    }
+
+
+def _convergence(clean: list[InteractionEvent], tail_fraction: float = 0.25) -> dict[str, Any]:
+    """How settled the naming is over the final `tail_fraction` of epochs.
+
+    The central quantity for the question of whether a shared code formed.
+    For each meaning named at least twice in the tail, `naming_entropy` is the
+    Shannon entropy (bits) of its form distribution — 0 when one form owns the
+    meaning, higher as competing forms split it. `modal_share` is the fraction
+    of tail uses carried by each meaning's single most common form.
+    """
+    if not clean:
+        return {"epochs_considered": 0, "meanings": 0,
+                "mean_naming_entropy": None, "mean_modal_share": None}
+    epochs = sorted({event.epoch for event in clean})
+    cutoff = epochs[int(len(epochs) * (1 - tail_fraction))] if epochs else 0
+    tail = [e for e in clean if e.epoch >= cutoff and e.utterance]
+    by_meaning: dict[str, Counter[str]] = {}
+    for event in tail:
+        by_meaning.setdefault(event.meaning, Counter())[event.utterance] += 1
+    entropies: list[float] = []
+    shares: list[float] = []
+    for forms in by_meaning.values():
+        total = sum(forms.values())
+        if total < 2:
+            continue
+        entropies.append(
+            -sum((c / total) * math.log2(c / total) for c in forms.values())
+        )
+        shares.append(forms.most_common(1)[0][1] / total)
+    return {
+        "epochs_considered": len([e for e in epochs if e >= cutoff]),
+        "meanings": len(entropies),
+        "mean_naming_entropy": round(sum(entropies) / len(entropies), 4) if entropies else None,
+        "mean_modal_share": round(sum(shares) / len(shares), 4) if shares else None,
     }
 
 

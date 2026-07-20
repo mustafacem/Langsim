@@ -36,6 +36,7 @@ class RunConfig:
     cross_community_rate: float = 0.15
     mutation_rate: float = 0.06
     message_cost: float = 0.03
+    novelty_cost: float = 0.0
     seed: int = 7
     models: tuple[str, ...] = ("auto",)
     budget: int = 0
@@ -74,6 +75,8 @@ class RunConfig:
             raise ValueError("mutation_rate must be in [0, 1]")
         if self.message_cost < 0:
             raise ValueError("message_cost cannot be negative")
+        if self.novelty_cost < 0:
+            raise ValueError("novelty_cost cannot be negative (0 disables the reuse incentive)")
         if self.budget < 0:
             raise ValueError("budget cannot be negative (0 means unlimited)")
         if not 1 <= self.concurrency <= 64:

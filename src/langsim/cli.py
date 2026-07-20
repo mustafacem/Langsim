@@ -38,6 +38,12 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--cross-community-rate", type=float, dest="cross_community_rate")
     run.add_argument("--mutation-rate", type=float, dest="mutation_rate")
     run.add_argument("--message-cost", type=float, dest="message_cost")
+    run.add_argument(
+        "--novelty-cost",
+        type=float,
+        dest="novelty_cost",
+        help="reuse incentive: penalty for coining a form when a convention exists (0 = off)",
+    )
     run.add_argument("--seed", type=int)
     run.add_argument("--budget", type=int, help="max LLM calls this session (0 = unlimited)")
     run.add_argument(

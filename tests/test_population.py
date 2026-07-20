@@ -61,6 +61,41 @@ def test_homonym_is_penalised_even_when_the_listener_guesses_right() -> None:
     assert population_two[0].prestige < population[0].prestige
 
 
+def test_reuse_incentive_rewards_the_standing_form_and_penalises_novelty() -> None:
+    # Establish "bagi kolu" as community 0's form for o:1:1:1.
+    base = Population(_config(novelty_cost=0.4))
+    base.record_interaction(0, 1, _example(meaning="o:1:1:1"), success=True)
+    assert base.established_form(0, "o:1:1:1") == "bagi kolu"
+
+    # Reusing it earns the bonus; coining a different form is penalised.
+    reuse = base.record_interaction(0, 1, _example(meaning="o:1:1:1"), success=True)
+    novel_example = Example(
+        meaning="o:1:1:1", utterance="mina ri", success=True,
+        speaker_id=0, epoch=0, kind="reference",
+    )
+    novel = base.record_interaction(
+        0, 1, novel_example, success=True,
+        novel=base.novelty(0, "mina ri", "o:1:1:1"),
+    )
+    assert reuse > novel
+
+
+def test_novelty_is_false_before_any_convention_exists() -> None:
+    population = Population(_config(novelty_cost=0.4))
+    # No form is established yet, so a first coinage is not "novel".
+    assert population.novelty(0, "bagi kolu", "o:1:1:1") is False
+
+
+def test_novelty_cost_zero_recovers_the_baseline_economics() -> None:
+    with_incentive = Population(_config(novelty_cost=0.0))
+    delta = with_incentive.record_interaction(
+        0, 1, _example(meaning="o:1:1:1"), success=True, novel=True
+    )
+    plain = Population(_config(novelty_cost=0.0))
+    baseline = plain.record_interaction(0, 1, _example(meaning="o:1:1:1"), success=True)
+    assert delta == baseline
+
+
 def test_is_homonym_detects_a_form_already_owned_by_another_meaning() -> None:
     population = Population(_config(population_size=8, communities=1))
     population.record_interaction(0, 1, _example(meaning="o:1:1:1"), success=True)

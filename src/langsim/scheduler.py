@@ -68,6 +68,7 @@ class _Turn:
     listener_retries: int = 0
     success: bool = False
     homonym_of: str | None = None
+    novel: bool = False
     energy_delta: float = 0.0
 
 
@@ -282,11 +283,15 @@ class SimulationRunner:
         sender = self.population[turn.sender_id]
         listener = self.population[turn.listener_id]
         if turn.speaker_valid and turn.utterance and turn.post_id is not None:
+            meaning = turn.episode.target_signature
             turn.homonym_of = self.population.is_homonym(
-                sender.community, turn.utterance, turn.episode.target_signature
+                sender.community, turn.utterance, meaning
             )
+            # Novelty is judged against the convention that stood *before* this
+            # interaction was recorded, so a first coinage is not itself novel.
+            turn.novel = self.population.novelty(sender.community, turn.utterance, meaning)
             example = Example(
-                meaning=turn.episode.target_signature,
+                meaning=meaning,
                 utterance=turn.utterance,
                 success=turn.success,
                 speaker_id=turn.sender_id,
@@ -300,6 +305,7 @@ class SimulationRunner:
                 turn.success,
                 evidence=turn.listener_valid,
                 homonym_of=turn.homonym_of,
+                novel=turn.novel,
             )
             if turn.listener_valid:
                 self._post_examples[turn.post_id] = example
@@ -344,6 +350,7 @@ class SimulationRunner:
                 )
                 if turn.utterance
                 else None,
+                novel=turn.novel,
             )
         )
         self._track_channel_health(

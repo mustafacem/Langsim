@@ -25,6 +25,13 @@ PRESTIGE_FLOOR = 0.1
 HOMONYM_ENERGY_PENALTY = 0.35
 HOMONYM_PRESTIGE_PENALTY = 0.5
 
+# Reward for repeating the community's established form for this meaning,
+# relative to coining a fresh one. This is the reuse incentive that the
+# baseline lacks: with only a homonym penalty, novelty is free, so agents keep
+# inventing and no convention hardens. Scaled by `config.novelty_cost`; zero
+# recovers the baseline exactly.
+REUSE_BONUS = 1.0
+
 
 @dataclass(frozen=True)
 class Example:
@@ -174,6 +181,16 @@ class Population:
                 return other_meaning
         return None
 
+    def established_form(self, community: int, meaning: str) -> str | None:
+        """The community's dominant successful form for a meaning, if any."""
+        forms = self.community_lexicon(community).get(meaning)
+        return forms.most_common(1)[0][0] if forms else None
+
+    def novelty(self, community: int, utterance: str, meaning: str) -> bool:
+        """True when a convention for this meaning exists and was not reused."""
+        established = self.established_form(community, meaning)
+        return established is not None and established != utterance
+
     def record_interaction(
         self,
         sender_id: int,
@@ -182,6 +199,7 @@ class Population:
         success: bool,
         evidence: bool = True,
         homonym_of: str | None = None,
+        novel: bool = False,
     ) -> float:
         """Apply energy/prestige economics; return the sender's energy delta.
 
@@ -191,6 +209,12 @@ class Population:
 
         `homonym_of` names another meaning this form already denotes; the
         speaker is charged for the collision whether or not it got lucky.
+
+        `novel` is true when the community already had an established form for
+        this meaning and the speaker coined a different one. Under the reuse
+        incentive (`config.novelty_cost > 0`) this is penalised and reuse is
+        rewarded, so a convention, once formed, is cheaper to keep than to
+        replace.
         """
         sender = self[sender_id]
         listener = self[listener_id]
@@ -207,6 +231,15 @@ class Population:
         if homonym_of is not None:
             delta -= HOMONYM_ENERGY_PENALTY
             prestige_delta -= HOMONYM_PRESTIGE_PENALTY
+        incentive = self.config.novelty_cost
+        if incentive:
+            if novel:
+                delta -= incentive
+                prestige_delta -= incentive
+            elif self.established_form(sender.community, example.meaning) == example.utterance:
+                # Repeating the standing convention is actively rewarded.
+                delta += incentive * REUSE_BONUS
+                prestige_delta += incentive * REUSE_BONUS
         sender.energy += delta
         sender.prestige = max(PRESTIGE_FLOOR, sender.prestige + prestige_delta)
         if success:
