@@ -1,3 +1,4 @@
+from collections import Counter
 from random import Random
 
 from langsim.config import RunConfig
@@ -19,6 +20,44 @@ def test_every_episode_kind_contains_its_target_exactly_once() -> None:
         assert episode.candidates[episode.target_index] == episode.target_signature
         assert episode.target_choice == f"c{episode.target_index}"
     assert seen == {"reference", "direction", "quantity"}
+
+
+def _parse_quantity(signature: str) -> tuple[str, int]:
+    body = signature[2:]
+    obj, _, count = body.rpartition("*")
+    return obj, int(count)
+
+
+def test_quantity_target_is_not_identifiable_without_the_message() -> None:
+    """The message must be the only way to find the target.
+
+    An earlier generator surrounded the target with same-object and
+    same-count distractors, making it the unique candidate whose object and
+    count both recurred; every such episode was solvable by set logic alone
+    and the resulting 'above chance' accuracy was an artifact.
+    """
+    world = _world(seed=5, reference_weight=0, direction_weight=0, quantity_weight=1)
+    for _ in range(400):
+        episode = world.next_episode()
+        parsed = [_parse_quantity(c) for c in episode.candidates]
+        objects = [o for o, _ in parsed]
+        counts = [c for _, c in parsed]
+        # Every candidate must look structurally alike: the same number of
+        # siblings sharing its object, and sharing its count.
+        assert len({objects.count(o) for o in objects}) == 1
+        assert len({counts.count(c) for c in counts}) == 1
+        # Both dimensions must genuinely vary, or one word would suffice.
+        assert len(set(objects)) > 1 and len(set(counts)) > 1
+
+
+def test_reference_and_direction_targets_are_not_positionally_biased() -> None:
+    world = _world(seed=8)
+    positions = Counter()
+    for _ in range(600):
+        episode = world.next_episode()
+        positions[episode.target_index] += 1
+    # No position may dominate; a listener must not learn "always pick c0".
+    assert max(positions.values()) < 0.4 * sum(positions.values())
 
 
 def test_quantity_candidates_vary_count_and_object() -> None:

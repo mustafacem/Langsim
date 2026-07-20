@@ -93,25 +93,29 @@ class World:
                              [place.signature() for place in self.places])
 
     def _quantity_episode(self) -> Episode:
+        """Candidates form a complete object x count grid.
+
+        The grid is essential, not cosmetic. An earlier version added
+        same-object and same-count distractors around the target, which made
+        the target the only candidate whose object *and* count both recurred
+        in the set — identifiable by set logic alone, with no message read.
+        Every candidate must share its object with exactly as many others as
+        every other candidate does, so only the message can discriminate.
+        """
         pool = self.active_objects()
-        target_object = self.rng.choice(pool)
-        target_count = self.rng.randrange(1, self.config.max_quantity + 1)
-        target = _quantity_signature(target_object, target_count)
-        # Distractors vary count and object independently, so a reliable
-        # answer must convey both dimensions — pressure for composition.
-        candidates = {target}
-        other_counts = [
-            count for count in range(1, self.config.max_quantity + 1)
-            if count != target_count
+        counts = list(range(1, self.config.max_quantity + 1))
+        rows, columns = _grid_shape(self.config.choices, len(pool), len(counts))
+        chosen_objects = self.rng.sample(pool, rows)
+        chosen_counts = self.rng.sample(counts, columns)
+        candidates = [
+            _quantity_signature(item, count)
+            for item in chosen_objects
+            for count in chosen_counts
         ]
-        for count in self.rng.sample(other_counts, min(2, len(other_counts))):
-            candidates.add(_quantity_signature(target_object, count))
-        other_objects = [item for item in pool if item != target_object]
-        while len(candidates) < self.config.choices and other_objects:
-            other = self.rng.choice(other_objects)
-            candidates.add(_quantity_signature(other, target_count))
-            other_objects.remove(other)
-        return self._episode("quantity", target, sorted(candidates))
+        target = _quantity_signature(
+            self.rng.choice(chosen_objects), self.rng.choice(chosen_counts)
+        )
+        return self._episode("quantity", target, candidates)
 
     def _episode(self, kind: str, target: str, candidates: list[str]) -> Episode:
         shuffled = list(candidates)
@@ -223,6 +227,26 @@ class World:
         )
         self.active_count = int(state["active_count"])
         self.drift_events = list(state["drift_events"])
+
+
+def _grid_shape(choices: int, objects: int, counts: int) -> tuple[int, int]:
+    """Factor `choices` into rows x columns that the world can actually fill.
+
+    Prefers the squarest factorisation so both dimensions vary, and falls back
+    to the largest feasible grid when the world is too small for an exact fit.
+    """
+    best: tuple[int, int] | None = None
+    for rows in range(1, choices + 1):
+        if choices % rows:
+            continue
+        columns = choices // rows
+        if rows > objects or columns > counts:
+            continue
+        if best is None or abs(rows - columns) < abs(best[0] - best[1]):
+            best = (rows, columns)
+    if best is not None:
+        return best
+    return min(objects, choices), min(counts, max(1, choices // max(1, objects)))
 
 
 def _quantity_signature(meaning: Meaning, count: int) -> str:
