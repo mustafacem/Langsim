@@ -44,14 +44,20 @@ class SpeakerPolicy:
 
     def prompt(self, agent: Agent, episode: Episode, rng: Random) -> list[dict[str, str]]:
         syllables = self.validator.sample_syllables(rng)
+        # Worked examples must be built from the syllabary actually shown, and
+        # spelled out syllable-by-syllable. A hand-written example that does
+        # not itself validate teaches models to produce rejected words: an
+        # earlier fixed example cost a third of all utterances.
+        examples = self._examples(syllables, rng)
         system = (
             "You are a speaker in a repeated cooperative reference game played "
             "in an invented language.\n"
             "WORD FORMATION: build each word by joining 1-3 syllables from this "
             f"syllabary, with no spaces inside a word: {' '.join(syllables)}\n"
             f"An utterance is {self.validator.min_words}-{self.validator.max_words} "
-            "such words separated by single spaces. Example shape: "
-            "'bakren tulom' (two words of two syllables each).\n"
+            f"such words separated by single spaces. Valid examples: {examples}\n"
+            "Every syllable you use must appear in the list above; a word made "
+            "of anything else is rejected, and so is any real English word.\n"
             "THE ONE RULE THAT WINS: one meaning, one form. Reuse the proven "
             "form for this exact meaning; never reuse a form listed as taken by "
             "another meaning. A form that names several meanings is worthless "
@@ -70,6 +76,16 @@ class SpeakerPolicy:
             {"role": "system", "content": system},
             {"role": "user", "content": user},
         ]
+
+    def _examples(self, syllables: list[str], rng: Random) -> str:
+        """Two worked examples drawn from the syllables shown in this prompt."""
+        picks: list[str] = []
+        for size in (2, 3):
+            parts = [rng.choice(syllables) for _ in range(size)]
+            word = "".join(parts)
+            if self.validator.validate(word).accepted:
+                picks.append(f"'{word}' (= {' + '.join(parts)})")
+        return "; ".join(picks) if picks else "'" + syllables[0] + "'"
 
     def produce(
         self, agent: Agent, episode: Episode, model: str, rng: Random

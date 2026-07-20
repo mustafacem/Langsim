@@ -27,8 +27,19 @@ class ProbeResult:
     passed: bool
 
 
+# The gate exists to exclude models that cannot do the task at all (observed
+# scores of 0/3 and 1/3), not to demand perfection. A near-perfect threshold
+# on a handful of trials rejects models that then run at 99% in practice, so
+# the probe is deliberately wider and more forgiving than it first was.
+DEFAULT_PROBE_TRIALS = 5
+DEFAULT_PROBE_THRESHOLD = 0.6
+
+
 def probe_model(
-    client: ChatClient, model_id: str, trials: int = 3, threshold: float = 0.9
+    client: ChatClient,
+    model_id: str,
+    trials: int = DEFAULT_PROBE_TRIALS,
+    threshold: float = DEFAULT_PROBE_THRESHOLD,
 ) -> ProbeResult:
     """One echo trial plus real constrained-utterance trials.
 
@@ -114,8 +125,8 @@ def build_pool(
     client: ChatClient,
     requested: list[str],
     communities: int,
-    trials: int = 3,
-    threshold: float = 0.9,
+    trials: int = DEFAULT_PROBE_TRIALS,
+    threshold: float = DEFAULT_PROBE_THRESHOLD,
     auto_candidates: int = 8,
 ) -> tuple[tuple[str, ...], list[ProbeResult]]:
     """Preflight requested models (or the live free catalog for `auto`).

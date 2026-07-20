@@ -42,6 +42,32 @@ def test_speaker_accepts_valid_json_utterance_first_try() -> None:
     assert decision.retries == 0 and not decision.channel_error
 
 
+def test_every_worked_example_in_the_speaker_prompt_is_itself_valid() -> None:
+    # A malformed example teaches the model to produce rejected words; a
+    # fixed hand-written one previously caused a third of all failures.
+    import re
+
+    validator = LanguageValidator()
+    policy = SpeakerPolicy(ScriptedClient([]), validator)
+    for seed in range(40):
+        prompt = policy.prompt(_agent(), _episode(), Random(seed))
+        system = prompt[0]["content"]
+        assert "Valid examples:" in system
+        for word in re.findall(r"'([a-z]+)'", system):
+            assert validator.validate(word).accepted, f"bad example {word!r}"
+
+
+def test_speaker_prompt_only_offers_syllables_it_also_lists() -> None:
+    import re
+
+    validator = LanguageValidator()
+    policy = SpeakerPolicy(ScriptedClient([]), validator)
+    system = policy.prompt(_agent(), _episode(), Random(5))[0]["content"]
+    listed = set(re.search(r"no spaces inside a word: (.+)", system).group(1).split())
+    for parts in re.findall(r"\(= ([a-z +]+)\)", system):
+        assert set(parts.split(" + ")) <= listed
+
+
 def test_speaker_retries_once_then_reports_channel_error() -> None:
     client = ScriptedClient(["I refuse to answer.", "still prose"])
     policy = SpeakerPolicy(client, LanguageValidator())

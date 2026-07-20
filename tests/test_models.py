@@ -33,6 +33,35 @@ def test_probe_passes_a_reliable_model_and_fails_a_prose_model() -> None:
     assert not probe_model(client, "bad/model").passed
 
 
+class FlakyClient(EchoClient):
+    """Answers correctly except on the nth call, like real model variance."""
+
+    def __init__(self, fail_on: set[int]) -> None:
+        super().__init__(good={"flaky/model"})
+        self.fail_on = fail_on
+        self.seen = 0
+
+    def complete(self, messages, model, max_tokens):
+        self.seen += 1
+        if self.seen in self.fail_on:
+            return "I cannot comply."
+        return super().complete(messages, model, max_tokens)
+
+
+def test_one_flaky_reply_does_not_reject_an_otherwise_capable_model() -> None:
+    # The gate must exclude models that cannot do the task, not models that
+    # occasionally stumble; an all-or-nothing gate rejected a model that then
+    # ran at 99% validity in a real run.
+    result = probe_model(FlakyClient(fail_on={2}), "flaky/model")
+    assert result.successes == result.trials - 1
+    assert result.passed
+
+
+def test_a_mostly_failing_model_is_still_rejected() -> None:
+    result = probe_model(FlakyClient(fail_on={1, 2, 3, 4}), "flaky/model")
+    assert not result.passed
+
+
 def test_build_pool_keeps_only_survivors_and_stops_when_full() -> None:
     client = EchoClient(good={"b", "c"}, catalog=["a", "b", "c", "d"])
     pool, results = build_pool(client, ["auto"], communities=2)
