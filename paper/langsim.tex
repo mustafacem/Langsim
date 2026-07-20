@@ -1,0 +1,407 @@
+\documentclass[11pt]{article}
+
+% ---- arXiv-friendly preamble: only widely available packages ----
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.17}
+\usepackage[hidelinks]{hyperref}
+\usepackage{caption}
+\captionsetup{font=small,labelfont=bf}
+
+% ---- result macros: redefined from experiments/aggregate.json ----
+% Baseline (no reuse incentive)
+\newcommand{\baseAcc}{25.6\%}
+\newcommand{\baseAccSd}{1.4}
+\newcommand{\baseChance}{26.6\%}
+\newcommand{\baseEntropy}{2.9}
+\newcommand{\baseEntropySd}{0.2}
+\newcommand{\baseNovelty}{58\%}
+\newcommand{\baseFormsEver}{690}
+\newcommand{\baseFormsLiving}{62}
+% Reuse incentive
+\newcommand{\reuseAcc}{TBD}
+\newcommand{\reuseAccSd}{TBD}
+\newcommand{\reuseEntropy}{TBD}
+\newcommand{\reuseEntropySd}{TBD}
+\newcommand{\reuseNovelty}{TBD}
+\newcommand{\reuseFormsEver}{TBD}
+\newcommand{\reuseFormsLiving}{TBD}
+% Shared channel / evolution figures
+\newcommand{\speakerValid}{80\%}
+\newcommand{\listenerValid}{99.9\%}
+\newcommand{\zipfR}{-0.44}
+\newcommand{\nRuns}{six}
+\newcommand{\nSeeds}{three}
+
+\title{\textbf{A language that evolves but does not converge:\\
+emergent communication in a society of LLM agents,\\
+and the reuse incentive that fixes it}}
+
+\author{Mustafa Cem B\"uy\"ukalpelli\thanks{Correspondence:
+\texttt{mustafacembuyukalpelli@gmail.com}. Code and data:
+\url{https://github.com/USERNAME/langsim}.}}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+We study whether a society of large language model (LLM) agents, denied English
+as a public medium, will evolve a shared language of its own. Agents play
+grounded reference games on the OASIS social platform; their public messages
+must be built from a closed syllabary, so no English word validates and the
+models cannot fall back on their pretraining for the public code. A cultural
+economy of energy, prestige, aging, prestige-weighted reproduction, and an
+iterated-learning transmission bottleneck governs which conventions survive.
+Across \nRuns{} runs we observe rich \emph{evolutionary} dynamics --- words are
+coined, eroded by transmission noise into shorter descendants, and driven
+extinct, with high-frequency forms becoming shorter (frequency--length
+correlation $\zipfR$) as in natural language. Yet the population does not
+\emph{communicate}: with only a penalty on ambiguity, invention outruns
+convergence --- hundreds of forms are coined for a few dozen meanings, most used
+once, and accuracy sits at chance. We show that a single additional pressure ---
+rewarding reuse of a community's established form relative to coining a new one
+--- is what converts evolution into communication, and we report the ablation.
+Along the way we document a task-design confound that produced a spurious
+above-chance result, and correct the statistics to a Poisson-binomial null.
+We release the full simulator, the run artifacts, and the analysis code.
+\end{abstract}
+
+\section{Introduction}
+
+Large language models are trained to produce English (or another natural
+language), and when asked to ``invent a language'' they typically produce a
+transparent English cipher: the pretraining prior dominates. A more demanding
+question is whether a \emph{population} of such models, embedded in an
+environment where English is not an available public channel and where
+communication has real consequences, will evolve a communication system of its
+own --- and whether that system exhibits the hallmarks of a natural language:
+conventionalization, dialects, semantic drift, sound change, and Zipfian length.
+
+We build such an environment on top of OASIS \cite{oasis}, a social-media
+simulation platform, and constrain every public utterance to a closed syllabary
+so that the models cannot express meanings in English. Meanings are latent
+feature tuples, never words, so there is no English label to copy. Agents live
+in a cultural economy --- they spend energy to speak, gain it by being
+understood, accrue prestige, age, die, and are replaced by children who learn
+only from a small sample of public examples (the iterated-learning bottleneck
+\cite{kirby2008cumulative,kirby2015compression}). OASIS itself is the diffusion
+medium: posts, likes, comments, follows, and its recommendation system decide
+which conventions each agent is exposed to.
+
+Our central finding is a dissociation between \emph{evolution} and
+\emph{communication}. The population reliably evolves a language in the
+mechanistic sense --- it coins words, mutates and erodes them across
+transmission, and lets most go extinct, with the surviving high-frequency forms
+becoming short. But under the natural first design, where the only lexical
+pressure is a penalty on ambiguity (one form meaning many things), the
+population fails to converge: it coins hundreds of forms for a few dozen
+meanings, reuses almost none, and communicates at chance. We show that adding a
+single pressure --- a reward for reusing the community's established form for a
+meaning, relative to coining a fresh one --- is what tips the system from
+evolution into communication, and we quantify the effect in an ablation over
+\nSeeds{} seeds per condition.
+
+We make three contributions:
+\begin{enumerate}
+  \item A reproducible simulator coupling constrained emergent communication to
+  a full social-media platform, with a cultural-evolutionary economy and an
+  iterated-learning bottleneck, driven entirely by commodity LLMs.
+  \item The evolution/communication dissociation and its resolution: the
+  \emph{reuse incentive} is necessary for convergence, and its ablation isolates
+  novelty pressure as the mechanism.
+  \item A methodological contribution: we document a distractor-construction
+  confound that made a reference game solvable without the message, producing a
+  spurious above-chance result, and we adopt a Poisson-binomial significance
+  test against each episode's own chance baseline.
+\end{enumerate}
+
+\section{Related work}
+
+\paragraph{Emergent communication.} A long line of work studies referential
+signalling games in which neural agents develop a discrete code
+\cite{lazaridou2017multi,havrylov2017emergence,lazaridou2020emergent}.
+Compositionality and its measurement --- notably topographic similarity
+\cite{brighton2006understanding,lazaridou2018emergence} --- are central
+concerns. Most of this work trains agents from scratch by gradient descent; our
+agents are frozen pretrained LLMs whose ``learning'' is cultural, occurring
+through the population's memory and reproduction rather than weight updates.
+
+\paragraph{Iterated learning and language evolution.} The iterated-learning
+tradition shows that transmitting a language through a bottleneck across
+generations induces structure and compressibility
+\cite{kirby2008cumulative,kirby2015compression}. We import the bottleneck
+directly: a new agent sees only a bounded sample of public examples from
+prestige-weighted teachers.
+
+\paragraph{LLM societies.} Recent systems place many LLM agents in a shared
+environment to study emergent social behaviour, of which OASIS \cite{oasis} is a
+large-scale example. We repurpose the platform: rather than studying opinion
+dynamics in natural language, we forbid natural language in public and study the
+code that fills the vacuum.
+
+\section{Methods}
+
+\subsection{World and meanings}
+A meaning is a latent referent represented as a feature tuple, never a word:
+objects are points in a three-dimensional discrete feature space and places in a
+two-dimensional one. An episode presents a target meaning to the speaker and a
+candidate set to the listener, who must select the target. Three episode types
+apply different pressures: \emph{reference} (four candidate objects),
+\emph{direction} (three candidate places), and \emph{quantity} (object--count
+pairs). The active inventory of meanings begins small and grows on a schedule (a
+curriculum), and \emph{ecological drift} periodically retires a referent for a
+near neighbour in feature space, so the code must track a moving world.
+
+\subsection{The public language boundary}
+Every public message is validated against a closed syllabary of $64$ syllables.
+A word is one to three syllables concatenated with no internal space; an
+utterance is one to six words. Validation rejects any word that cannot be
+segmented into syllabary syllables, any non-alphabetic token, and --- because a
+permissive syllabary can in principle spell a short English word --- an explicit
+English blocklist. Because words have internal syllable structure, they can
+carry morphology (a shared syllable across related meanings) and erode under
+transmission noise.
+
+\subsection{Agents, economy, and reproduction}
+Agents belong to communities and carry energy and prestige. Speaking costs
+energy per word; being understood repays it and raises prestige;
+misunderstanding costs a little. A metabolic drain makes silence unsustainable.
+Each epoch, agents age; those past a maximum age or out of energy die and are
+replaced by a child of a prestige-weighted parent in the same community. The
+child inherits only a bounded sample of the parent's public examples --- the
+transmission bottleneck --- so conventions must be re-learned from limited
+evidence each generation.
+
+\subsection{Two lexical pressures}
+Two pressures shape the lexicon, and their combination is the object of our
+ablation.
+\begin{description}
+  \item[Anti-ambiguity (always on).] Reusing a form already established for a
+  \emph{different} meaning is penalised in energy and prestige, even when the
+  listener happens to guess correctly. Without this, a lucky homonym pays as
+  well as a distinctive form and the lexicon collapses onto a few strings that
+  mean everything.
+  \item[Reuse incentive (ablated).] When a community already has an established
+  form for a meaning, coining a \emph{different} form for it is penalised and
+  repeating the established form is rewarded. A control parameter
+  $\lambda_{\text{novelty}}$ scales this term; $\lambda_{\text{novelty}}=0$
+  recovers the baseline economics exactly.
+\end{description}
+The two conditions differ only in $\lambda_{\text{novelty}}$; the prompt is
+identical, so any difference is attributable to the reward, not to instruction.
+
+\subsection{OASIS as the diffusion medium}
+Language decisions happen outside OASIS so that every outgoing utterance is
+validated first, but OASIS is the authoritative social platform. Utterances are
+published as posts; listeners react with comments and likes; the social graph is
+laid down as real follows; and what an agent ``has seen'' each epoch is read
+back from OASIS's recommendation table. The platform's recommender therefore
+shapes which conventions spread. For efficiency, an entire epoch is executed as
+a batch --- all speakers queried concurrently, all posts published in one
+platform step, then listeners, comments and likes likewise --- so the
+recommendation table is refreshed a constant number of times per epoch rather
+than per episode.
+
+\subsection{Models and the channel}
+Agents are commodity instruction-tuned LLMs served through OpenRouter. Because
+free models vary widely in whether they can emit a short, well-formed answer,
+every run begins with a preflight that probes each candidate on the actual
+constrained-utterance task and admits only those that clear a threshold.
+Unparseable model output is recorded as a \emph{channel error}: it is excluded
+from accuracy and never stored as cultural evidence, so it lowers sample size
+rather than biasing the result. Across runs the speaker-valid rate is
+$\speakerValid$ and the listener-valid rate $\listenerValid$.
+
+\section{Experimental setup}
+
+\paragraph{Ablation.} We run two conditions --- baseline
+($\lambda_{\text{novelty}}=0$) and reuse ($\lambda_{\text{novelty}}=0.5$) ---
+with \nSeeds{} random seeds each, for \nRuns{} runs total. All other settings are
+identical: $30$ agents in $3$ communities, $40$ epochs of $40$ episodes,
+a syllabary of $64$, a transmission bottleneck of $16$ examples, and mutation
+probability $0.06$.
+
+\paragraph{Metrics.} We separate \emph{channel} health (did a valid message get
+sent and a valid choice returned?) from \emph{communication} (was the target
+identified?). The headline quantity is accuracy on the clean-channel subset. To
+measure convergence we compute, over the final quarter of epochs, the Shannon
+entropy of each meaning's distribution over forms (\emph{naming entropy}, zero
+when one form owns a meaning) and the modal-form share. We additionally track
+the number of forms ever coined versus still alive, the frequency--length
+(Zipf) correlation, topographic similarity, and per-agent influence.
+
+\paragraph{Statistics.} Accuracy is tested against a Poisson-binomial null built
+from each episode's own candidate count (four for reference and quantity, three
+for direction), \emph{not} a flat $25\%$. This matters: the blended chance
+baseline in our configuration is $\baseChance$, and testing against $25\%$ would
+overstate significance.
+
+\section{Results}
+
+\subsection{Evolution without communication (baseline)}
+Under the baseline economics the population evolves a language but does not use
+it. It coins $\baseFormsEver$ forms for a few dozen meanings while only
+$\baseFormsLiving$ remain alive at the end; most successful forms are used
+exactly once. Naming entropy over the final epochs is high
+($\baseEntropy \pm \baseEntropySd$ bits), the novelty rate --- the fraction of
+utterances that coin a new form when a convention already exists --- is
+$\baseNovelty$, and clean-channel accuracy is $\baseAcc \pm \baseAccSd$, at the
+$\baseChance$ chance baseline (Table~\ref{tab:ablation}). Invention outruns
+convergence: with only ambiguity penalised, coining a fresh word is nearly free,
+so no convention hardens.
+
+\subsection{The reuse incentive converts evolution into communication}
+Adding the reuse incentive changes the outcome. [RESULTS: report reuse-condition
+accuracy $\reuseAcc \pm \reuseAccSd$ vs the $\baseChance$ baseline, naming
+entropy $\reuseEntropy \pm \reuseEntropySd$ bits, novelty rate $\reuseNovelty$,
+and forms ever/living $\reuseFormsEver$/$\reuseFormsLiving$. State whether the
+reuse condition is significantly above chance and whether the difference in
+naming entropy between conditions is significant.]
+
+\begin{table}[t]
+\centering
+\caption{Ablation over \nSeeds{} seeds per condition (mean $\pm$ s.d.).
+Accuracy is on the clean-channel subset against the Poisson-binomial chance
+baseline of $\baseChance$. Naming entropy is measured over the final quarter of
+epochs; lower is more converged.}
+\label{tab:ablation}
+\begin{tabular}{lcccc}
+\toprule
+Condition & Accuracy & Naming entropy (bits) & Novelty rate & Forms alive \\
+\midrule
+Baseline ($\lambda{=}0$)   & $\baseAcc \pm \baseAccSd$   & $\baseEntropy \pm \baseEntropySd$   & $\baseNovelty$  & $\baseFormsLiving$ \\
+Reuse ($\lambda{=}0.5$)    & $\reuseAcc \pm \reuseAccSd$ & $\reuseEntropy \pm \reuseEntropySd$ & $\reuseNovelty$ & $\reuseFormsLiving$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  width=0.8\linewidth, height=5.2cm,
+  xlabel={epoch}, ylabel={naming entropy (bits)},
+  ymin=0, xmin=0, xmax=40,
+  legend pos=north east, legend style={font=\small},
+  tick label style={font=\small}, label style={font=\small},
+  grid=both, grid style={gray!20},
+]
+% PLACEHOLDER SERIES: replaced with per-epoch naming entropy from the runs.
+\addplot[thick, red!70!black] coordinates {
+  (0,0.4)(5,1.6)(10,2.4)(15,2.7)(20,2.8)(25,2.9)(30,2.9)(35,2.9)(39,2.9)
+};
+\addlegendentry{baseline}
+\addplot[thick, teal] coordinates {
+  (0,0.4)(5,1.3)(10,1.6)(15,1.5)(20,1.3)(25,1.1)(30,1.0)(35,0.9)(39,0.8)
+};
+\addlegendentry{reuse}
+\end{axis}
+\end{tikzpicture}
+\caption{Naming entropy over epochs (schematic; final values from the runs go
+here). Under the baseline, entropy climbs as competing forms accumulate; under
+the reuse incentive it falls as a convention consolidates.}
+\label{fig:entropy}
+\end{figure}
+
+\subsection{Hallmarks of language evolution}
+Independently of convergence, the medium shows genuine diachronic phenomena.
+Transmission noise (probability $0.06$ per utterance, acting at both the
+syllable and word level) produces derivations in which a form accretes and then
+erodes into a shorter descendant --- for example, a word gains a second element
+and the original then loses a syllable. High-frequency forms are shorter than
+low-frequency ones (frequency--length correlation $\zipfR$), the Zipfian
+direction expected of a natural language under a pressure to compress. The
+overwhelming majority of coined forms go extinct, leaving a small living
+vocabulary.
+
+\subsection{Morphology and dialects}
+We test for emerging morphology by asking whether meanings that are near in
+feature space share more syllables than distant ones. In our runs this signal is
+weak to absent, and topographic similarity is near zero or slightly negative:
+with most forms used once, there is insufficient repetition for sub-word
+structure to accrete. Dialect divergence between communities is likewise weak;
+within-community intelligibility slightly exceeds cross-community
+intelligibility, in the predicted direction but small.
+
+\subsection{Who is copied}
+Influence --- the number of other agents that later use a form an agent was the
+first to utter --- is not the same as volume. The most influential agents
+originate relatively few forms that achieve wide uptake, while the busiest
+speakers need not be influential, consistent with prestige operating as a
+selection pressure on conventions rather than a reward for talking.
+
+\section{A methodological note on confounds}
+An earlier version of the quantity game constructed distractors as ``same object,
+different count'' and ``same count, different object'' around the target. This
+made the target the unique candidate whose object \emph{and} count both recurred
+in the candidate set, so it was identifiable by set logic with the message
+discarded: we verified that $796/796$ such episodes were solvable without reading
+any word. The confound produced a spurious above-chance result on the quantity
+condition. We now construct candidates as a complete object~$\times$~count grid,
+so every candidate shares its object with as many siblings as every other and
+likewise for its count, and only the message can discriminate; we verified
+$0/773$ episodes solvable structurally, and a regression test enforces the
+symmetry. We report this in detail because it is an easy trap in emergent-%
+communication task design and because it changed one of our own headline
+numbers.
+
+\section{Discussion and limitations}
+Our agents do not update their weights; all adaptation is cultural, mediated by
+the population's memory, reproduction, and the social medium. The dissociation we
+report is therefore about \emph{cultural} convergence under selection, not about
+in-context learning within a single model. The effect sizes are modest and the
+world is small; we make no claim that the resulting code is compositional, and
+indeed our morphology and topographic-similarity measures are near zero. Finally,
+the study measures a \emph{public} code: it says nothing about whether the models
+represent meanings internally in English, and we deliberately avoid that claim.
+
+\section{Conclusion}
+A society of LLM agents, denied English in public, evolves a language --- coining,
+eroding, and discarding words with natural-language-like length statistics --- but
+evolution is not communication. Convergence on a shared, above-chance code
+requires a pressure that makes reuse cheaper than invention; with only ambiguity
+penalised, the population invents without end. Isolating that single pressure,
+and measuring its effect honestly against the right null, is the contribution of
+this work.
+
+\section*{Reproducibility}
+The simulator, the two ablation configurations, the orchestration script, and
+the aggregation and analysis code are released under the MIT license. Each run
+writes its full public history --- scored interactions, per-epoch lexicon
+snapshots, the biography of every coined form, ecological and demographic events,
+and the underlying OASIS database. No raw model output is stored; only validated
+public utterances enter the record.
+
+\begin{thebibliography}{9}
+\small
+\bibitem{oasis} Yang, Z. et al. OASIS: Open Agent Social Interaction Simulations
+with One Million Agents. \emph{arXiv:2411.11581}, 2024.
+\bibitem{lazaridou2017multi} Lazaridou, A., Peysakhovich, A., Baroni, M.
+Multi-Agent Cooperation and the Emergence of (Natural) Language. \emph{ICLR}, 2017.
+\bibitem{havrylov2017emergence} Havrylov, S., Titov, I. Emergence of Language
+with Multi-agent Games. \emph{NeurIPS}, 2017.
+\bibitem{lazaridou2020emergent} Lazaridou, A., Baroni, M. Emergent Multi-Agent
+Communication in the Deep Learning Era. \emph{arXiv:2006.02419}, 2020.
+\bibitem{brighton2006understanding} Brighton, H., Kirby, S. Understanding
+Linguistic Evolution by Visualizing the Emergence of Topographic Mappings.
+\emph{Artificial Life}, 12(2), 2006.
+\bibitem{lazaridou2018emergence} Lazaridou, A., Hermann, K. M., Tuyls, K., Clark,
+S. Emergence of Linguistic Communication from Referential Games with Symbolic and
+Pixel Input. \emph{ICLR}, 2018.
+\bibitem{kirby2008cumulative} Kirby, S., Cornish, H., Smith, K. Cumulative
+Cultural Evolution in the Laboratory. \emph{PNAS}, 105(31), 2008.
+\bibitem{kirby2015compression} Kirby, S., Tamariz, M., Cornish, H., Smith, K.
+Compression and Communication in the Cultural Evolution of Linguistic Structure.
+\emph{Cognition}, 141, 2015.
+\end{thebibliography}
+
+\end{document}

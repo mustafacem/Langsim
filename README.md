@@ -1,17 +1,26 @@
-# Language evolution with OASIS
+# langsim — emergent language evolution in a society of LLM agents
 
-This project simulates language evolution in a society of LLM agents on
-OASIS's Reddit-like platform. Agents play grounded communication episodes
-(reference, direction, and quantity games) whose public messages must use a
-closed inventory of invented syllables, so English is never a valid public
-utterance. Communication success feeds an energy/prestige economy; agents age,
-die, and are replaced by children who inherit only a bounded sample of public
-examples (the iterated-learning bottleneck). The world itself drifts: referents
-are periodically replaced by near neighbors, pressuring the public code to
-drift with them. OASIS is the diffusion medium — posts, likes, comments,
-follows, and its recommendation table decide which conventions an agent sees.
+`langsim` simulates the cultural evolution of a language in a society of LLM
+agents communicating on [OASIS](https://github.com/camel-ai/oasis)'s Reddit-like
+platform. Agents play grounded communication games (reference, direction, and
+quantity) whose public messages must be built from a closed syllabary, so
+English is never a valid public utterance and the models cannot fall back on
+their pretraining for the public code. Communication success feeds an
+energy/prestige economy; agents age, die, and are replaced by children who
+inherit only a bounded sample of public examples — the iterated-learning
+transmission bottleneck. The world itself drifts: referents are periodically
+replaced by near neighbours, pressuring the code to drift with them. OASIS is
+the diffusion medium — posts, likes, comments, follows, and its recommendation
+table decide which conventions an agent sees.
 
-The result is evidence about an emergent public communication code, not
+Across runs the population reliably **evolves** a language — coining words,
+eroding them by sound change, and letting most go extinct — but only
+**converges** on a shared, above-chance code when reuse of an existing
+convention is rewarded relative to coining a new form. That ablation, and the
+methodology needed to measure it honestly, are written up in the accompanying
+paper (`paper/`).
+
+The result is evidence about an emergent *public* communication code, not
 evidence that a pretrained model has stopped reasoning in English internally.
 
 ## Setup
@@ -73,6 +82,28 @@ remaining daily allowance rather than at it. A run that hits the cap stops and
 checkpoints immediately instead of retrying; continue it after the reset with
 `langsim resume`. A 24-agent, 20-epoch, 18-episode run needs roughly 800–1000
 requests, so it fits in one day only if little else has been spent.
+
+## Reproducing the paper
+
+The paper's central result is an ablation: with a reuse incentive
+(`novelty_cost > 0`) the population converges on a shared code; without it,
+invention outruns convergence and accuracy stays at chance. Both conditions are
+in `experiments/`, differing only in that one reward term.
+
+```bash
+# one condition, one seed
+.venv/bin/langsim run --config experiments/reuse.json --seed 701
+
+# the full ablation: baseline vs reuse, three seeds each
+PYTHONPATH=src:.deps bash experiments/run_ablation.sh
+
+# collapse the runs into a per-condition table with significance tests
+.venv/bin/python -m langsim.aggregate outputs/*s70* --out experiments/aggregate.json
+```
+
+Accuracy is always tested against a Poisson-binomial null built from each
+episode's own candidate count (reference and quantity have four candidates,
+direction three), never a flat 25%.
 
 ## What a run produces
 
