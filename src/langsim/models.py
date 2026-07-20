@@ -12,7 +12,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from .language import LanguageValidator
-from .openrouter import ChatClient, OpenRouterError
+from .openrouter import ChatClient, DailyQuotaExhausted, OpenRouterError
 from .parsing import extract_utterance, parse_json_object
 
 
@@ -68,6 +68,8 @@ def _echo_trial(client: ChatClient, model_id: str, value: int) -> bool:
         payload = parse_json_object(
             client.complete(messages, model_id, max_tokens=PROBE_MAX_TOKENS)
         )
+    except DailyQuotaExhausted:
+        raise
     except (OpenRouterError, ValueError):
         return False
     return str(payload.get("echo")) == str(value)
@@ -99,6 +101,8 @@ def _utterance_trial(
     ]
     try:
         response = client.complete(messages, model_id, max_tokens=PROBE_MAX_TOKENS)
+    except DailyQuotaExhausted:
+        raise
     except OpenRouterError:
         return False
     candidate = extract_utterance(response, validator.tokens, validator.max_tokens)

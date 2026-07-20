@@ -1,6 +1,11 @@
 import pytest
 
-from langsim.openrouter import BudgetExhausted, OpenRouterClient, OpenRouterError
+from langsim.openrouter import (
+    BudgetExhausted,
+    DailyQuotaExhausted,
+    OpenRouterClient,
+    OpenRouterError,
+)
 
 
 class CatalogClient(OpenRouterClient):
@@ -54,10 +59,48 @@ def test_non_retryable_errors_fail_fast() -> None:
     assert len(attempts) == 1
 
 
+def test_budget_counts_every_http_attempt_not_every_logical_call() -> None:
+    # A retrying call spends one unit of the provider's quota per attempt;
+    # charging once per logical call is what let a 1000-request allowance
+    # run out while the run's own counter read 521.
+    client = OpenRouterClient("key", max_attempts=3, sleeper=lambda _: None)
+    client.set_budget(10)
+    attempts = []
+
+    def always_429(path, method, body=None):
+        attempts.append(1)
+        raise OpenRouterError("OpenRouter HTTP 429", status=429)
+
+    client._request_once = always_429
+    with pytest.raises(OpenRouterError):
+        client.complete([{"role": "user", "content": "hi"}], "m", 10)
+    assert len(attempts) == 3
+    assert client.calls_made == 3
+
+
+def test_daily_quota_is_not_retried_and_stops_the_run() -> None:
+    client = OpenRouterClient("key", max_attempts=5, sleeper=lambda _: None)
+    attempts = []
+
+    def quota_dead(path, method, body=None):
+        attempts.append(1)
+        raise DailyQuotaExhausted(
+            "OpenRouter daily free-model allowance exhausted "
+            "(Rate limit exceeded: free-models-per-day-high-balance.)",
+            status=429,
+        )
+
+    client._request_once = quota_dead
+    with pytest.raises(DailyQuotaExhausted):
+        client.complete([{"role": "user", "content": "hi"}], "m", 10)
+    # One attempt only: retrying cannot succeed and would spend more quota.
+    assert len(attempts) == 1
+
+
 def test_budget_caps_chat_calls() -> None:
     client = OpenRouterClient("key")
     client.set_budget(2)
-    client._request = lambda path, method, body=None: {
+    client._request_once = lambda path, method, body=None: {
         "choices": [{"message": {"content": "ok"}}]
     }
     messages = [{"role": "user", "content": "hi"}]

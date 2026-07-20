@@ -12,7 +12,7 @@ from typing import Any
 from .config import RunConfig
 from .env import load_project_env
 from .models import build_pool, probe_model, write_preflight_report
-from .openrouter import OpenRouterClient
+from .openrouter import DailyQuotaExhausted, OpenRouterClient
 from .scheduler import CHECKPOINT_NAME, SimulationRunner
 
 
@@ -61,14 +61,21 @@ def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
     load_project_env()
-    if args.command == "run":
-        _command_run(args)
-    elif args.command == "resume":
-        _command_resume(args)
-    elif args.command == "analyze":
-        _command_analyze(args)
-    elif args.command == "models":
-        _command_models(args)
+    try:
+        if args.command == "run":
+            _command_run(args)
+        elif args.command == "resume":
+            _command_resume(args)
+        elif args.command == "analyze":
+            _command_analyze(args)
+        elif args.command == "models":
+            _command_models(args)
+    except DailyQuotaExhausted as error:
+        # An expected operating condition on the free tier, not a crash.
+        raise SystemExit(
+            f"{error}\nThe allowance resets at 00:00 UTC. Re-run then, or use "
+            "`langsim resume <run-dir>` to continue an interrupted run."
+        )
 
 
 def _command_run(args: argparse.Namespace) -> None:
@@ -150,7 +157,12 @@ def _print_outcome(summary: dict[str, Any], calls: int, run_directory: Path) -> 
     metrics = summary["metrics"]
     if summary.get("stopped_early"):
         reason = summary.get("stop_reason")
-        if reason == "channel_saturated":
+        if reason == "daily_quota_exhausted":
+            print(
+                "Stopped: OpenRouter's daily free-model allowance is spent. "
+                "It resets at 00:00 UTC; then `langsim resume` continues this run."
+            )
+        elif reason == "channel_saturated":
             print(
                 "Stopped: the model pool kept failing back to back (likely a "
                 "daily quota, not a transient rate limit). Checkpointed for "

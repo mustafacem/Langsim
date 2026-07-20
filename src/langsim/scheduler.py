@@ -13,7 +13,7 @@ from .config import RunConfig
 from .language import LanguageValidator
 from .metrics import InteractionEvent, Metrics
 from .oasis_layer import OasisSocialLayer
-from .openrouter import BudgetExhausted, ChatClient
+from .openrouter import BudgetExhausted, ChatClient, DailyQuotaExhausted
 from .policies import ListenerPolicy, SpeakerPolicy
 from .population import Example, Population
 from .report import write_report
@@ -106,6 +106,10 @@ class SimulationRunner:
                         await self._run_episode(epoch, social)
                     except BudgetExhausted:
                         stopped, stop_reason = True, "budget_exhausted"
+                        break
+                    except DailyQuotaExhausted as error:
+                        logger.error("%s", error)
+                        stopped, stop_reason = True, "daily_quota_exhausted"
                         break
                     except ChannelSaturated as error:
                         logger.error("%s", error)

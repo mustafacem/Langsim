@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from random import Random
 
 from .language import LanguageValidator
-from .openrouter import BudgetExhausted, ChatClient, OpenRouterError
+from .openrouter import BudgetExhausted, ChatClient, DailyQuotaExhausted, OpenRouterError
 from .parsing import extract_choice, extract_utterance
 from .population import Agent
 from .world import Episode
@@ -79,7 +79,7 @@ class SpeakerPolicy:
         for attempt in range(2):
             try:
                 response = self.client.complete(messages, model, SPEAKER_MAX_TOKENS)
-            except BudgetExhausted:
+            except (BudgetExhausted, DailyQuotaExhausted):
                 raise
             except OpenRouterError as error:
                 logger.warning("speaker call failed for %s: %s", model, error)
@@ -134,7 +134,7 @@ class ListenerPolicy:
         for attempt in range(2):
             try:
                 response = self.client.complete(messages, model, LISTENER_MAX_TOKENS)
-            except BudgetExhausted:
+            except (BudgetExhausted, DailyQuotaExhausted):
                 raise
             except OpenRouterError as error:
                 logger.warning("listener call failed for %s: %s", model, error)

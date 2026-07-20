@@ -31,6 +31,16 @@ class BudgetExhausted(OpenRouterError):
     """The configured per-run LLM call budget has been spent."""
 
 
+class DailyQuotaExhausted(OpenRouterError):
+    """The account's daily free-model allowance is gone until it resets.
+
+    OpenRouter returns 429 both for short bursts and for the account-wide
+    daily cap (`free-models-per-day...`), but only the former is worth
+    retrying. Treating them alike wastes one quota unit per retry on calls
+    that cannot succeed until the reset.
+    """
+
+
 class ChatClient(Protocol):
     def complete(
         self, messages: Sequence[dict[str, str]], model: str, max_tokens: int
@@ -145,7 +155,6 @@ class OpenRouterClient:
     def complete(
         self, messages: Sequence[dict[str, str]], model: str, max_tokens: int
     ) -> str:
-        self._spend_one_call()
         body: dict[str, Any] = {
             "model": model,
             "messages": list(messages),
@@ -160,7 +169,7 @@ class OpenRouterClient:
             # the chain-of-thought still consumes the small answer budget and
             # the reply truncates before the JSON appears.
             body["reasoning"] = {"enabled": False}
-        payload = self._request("/chat/completions", method="POST", body=body)
+        payload = self._request("/chat/completions", method="POST", body=body, metered=True)
         try:
             content = payload["choices"][0]["message"]["content"]
         except (KeyError, IndexError, TypeError) as error:
@@ -173,19 +182,37 @@ class OpenRouterClient:
         with self._counter_lock:
             if self._budget is not None and self._calls_made >= self._budget:
                 raise BudgetExhausted(
-                    f"LLM call budget of {self._budget} calls is exhausted"
+                    f"LLM call budget of {self._budget} requests is exhausted"
                 )
             self._calls_made += 1
 
     # -- transport --------------------------------------------------------
 
     def _request(
-        self, path: str, method: str, body: dict[str, Any] | None = None
+        self,
+        path: str,
+        method: str,
+        body: dict[str, Any] | None = None,
+        metered: bool = False,
     ) -> Any:
+        """Issue a request, retrying transient failures.
+
+        `metered` requests spend one budget unit *per HTTP attempt*, because
+        that is what the provider's quota counts. Charging once per logical
+        call instead lets a retrying call consume several quota units while
+        the budget records one, which is how a 1000-request daily allowance
+        ran out during a run whose own counter had only reached 521.
+        """
         last_error: OpenRouterError | None = None
         for attempt in range(self.max_attempts):
+            if metered:
+                self._spend_one_call()
             try:
                 return self._request_once(path, method, body)
+            except DailyQuotaExhausted:
+                # Retrying cannot help until the allowance resets, and each
+                # attempt would spend another unit of it.
+                raise
             except OpenRouterError as error:
                 if error.status not in _RETRYABLE_STATUSES:
                     raise
@@ -215,9 +242,29 @@ class OpenRouterClient:
                 return json.loads(response.read().decode("utf-8"))
         except HTTPError as error:
             # Do not include the request or authorization header in errors.
-            raise OpenRouterError(f"OpenRouter HTTP {error.code}", status=error.code) from error
+            # The provider's own message is safe and says which limit was hit.
+            detail = _error_message(error)
+            if error.code == 429 and "per-day" in detail:
+                raise DailyQuotaExhausted(
+                    f"OpenRouter daily free-model allowance exhausted ({detail})",
+                    status=error.code,
+                ) from error
+            suffix = f": {detail}" if detail else ""
+            raise OpenRouterError(
+                f"OpenRouter HTTP {error.code}{suffix}", status=error.code
+            ) from error
         except (URLError, TimeoutError, json.JSONDecodeError) as error:
             raise OpenRouterError("OpenRouter request failed") from error
+
+
+def _error_message(error: HTTPError) -> str:
+    """Read the provider's error text, which never echoes our credentials."""
+    try:
+        payload = json.loads(error.read().decode("utf-8"))
+    except (ValueError, OSError):
+        return ""
+    message = payload.get("error", {}).get("message") if isinstance(payload, dict) else None
+    return str(message).strip() if message else ""
 
 
 def _is_zero(value: object) -> bool:

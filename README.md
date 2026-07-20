@@ -52,8 +52,8 @@ only those that pass; `models` shows the verdicts without starting a run:
 ```
 
 `--models auto` (the default) preflights the live free catalog and assigns
-surviving models to communities round-robin. `--budget N` caps LLM calls for
-the session; when it runs out the run checkpoints and stops gracefully:
+surviving models to communities round-robin. `--budget N` caps HTTP requests
+for the session; when it runs out the run checkpoints and stops gracefully:
 
 ```bash
 .venv/bin/langsim resume outputs/<run-id> --budget 1000   # continue next day
@@ -62,6 +62,17 @@ the session; when it runs out the run checkpoints and stops gracefully:
 
 Flags can also come from a JSON config file (`--config experiment.json`;
 flags override file values).
+
+### Free-tier budgeting
+
+OpenRouter caps free models **per account per day** (1000 requests/day with a
+positive balance, fewer without), shared across every free model — switching
+models does not buy more. The cap resets at 00:00 UTC. Every HTTP request
+counts, including preflight probes and retries, so size `--budget` below the
+remaining daily allowance rather than at it. A run that hits the cap stops and
+checkpoints immediately instead of retrying; continue it after the reset with
+`langsim resume`. A 24-agent, 20-epoch, 18-episode run needs roughly 800–1000
+requests, so it fits in one day only if little else has been spent.
 
 ## What a run produces
 
