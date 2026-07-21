@@ -84,7 +84,8 @@ coinage are statistically unchanged --- because the incentive acts only through
 selection over a few generations while behaviour is dominated by an in-context
 prompt identical across conditions. When instead we make the community's standing
 convention visible to each speaker, convergence follows: the rate of novel
-coinage roughly halves, naming entropy drops sharply, and accuracy rises. The
+coinage falls by roughly two thirds and naming entropy drops sharply, though the
+accompanying accuracy gain over baseline is only marginal ($p=0.057$). The
 lesson is that convergence here is gated by what a speaker can \emph{see}, not by
 what it is paid. Along the way we document a task-design confound that produced a
 spurious above-chance result, and correct the statistics to a Poisson-binomial
@@ -338,12 +339,20 @@ novelty rate roughly halves, from $\baseNovelty$ at baseline to $\bcastNovelty$;
 naming entropy over the final epochs falls from $\baseEntropy$ to $\bcastEntropy$
 bits and the modal form's share of a meaning's uses rises to $\bcastModal$; and
 within-epoch entropy settles near $0.6$ bits, visibly separated from the other
-two conditions from mid-run on. Accuracy rises to $\bcastAcc \pm \bcastAccSd$.
-The gain in raw accuracy is real but modest --- the listener still has to have
-learned the form the speaker now reliably reuses --- while the gain in
-\emph{convergence} is large: the population stops reinventing and settles on
-shared names. Convergence, in this system, is gated by what a speaker can see,
-not by what it is paid.
+two conditions from mid-run on. Separation at the run level is complete: every
+broadcast seed has lower naming entropy and lower novelty than every baseline
+seed. With three seeds per condition, however, the exact two-sided rank test
+cannot fall below $p=0.10$ even under perfect separation, so we report these as
+large and consistent effects rather than as significance claims.
+
+Accuracy rises to $\bcastAcc \pm \bcastAccSd$, and broadcast beats the reuse
+condition on excess accuracy ($z=-2.99$, $p=0.003$); its advantage over
+\emph{baseline}, however, does not reach conventional significance
+($z=-1.90$, $p=0.057$). The honest summary is therefore that sharing the
+convention robustly improves \emph{convergence} while its effect on task
+accuracy is positive but marginal on this sample --- the listener still has to
+have learned the form that speakers now reliably reuse. Convergence, in this
+system, is gated by what a speaker can see, not by what it is paid.
 
 \begin{table}[t]
 \centering

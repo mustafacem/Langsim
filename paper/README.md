@@ -1,7 +1,17 @@
 # Paper source
 
-`langsim.tex` is a self-contained arXiv submission (single file, `article`
-class, `pgfplots` figures compiled from data — no external image files).
+Two documents, both self-contained (single file, `article` class, `pgfplots`
+figures compiled from data — no external image files):
+
+- **`langsim.tex`** — the concise arXiv submission (~3,500 words).
+- **`report.tex`** — the full technical report (~6,200 words): detailed methods,
+  explicit hypotheses with their provenance, per-run results, a threats-to-
+  validity section covering the task confound and the power limitations, and
+  appendices with the per-run table, a lexicon slice, and the sound-change
+  chains.
+
+The two must agree. `report.tex` is the authority on statistics; if you revise a
+number, check whether `langsim.tex` repeats it.
 
 ## Building
 
@@ -10,7 +20,11 @@ build a PDF locally:
 
 ```bash
 latexmk -pdf langsim.tex     # or: pdflatex langsim.tex (run twice)
+latexmk -pdf report.tex
 ```
+
+`report.tex` uses `longtable`, so it needs two passes to settle its column
+widths (`latexmk` handles this).
 
 ## Filling in results
 

@@ -1,0 +1,821 @@
+\documentclass[11pt,a4paper]{article}
+
+% ---- portable preamble: only widely available packages ----
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.17}
+\usepackage[hidelinks]{hyperref}
+\usepackage{caption}
+\usepackage{enumitem}
+\captionsetup{font=small,labelfont=bf}
+
+\title{\textbf{Emergent language evolution in a society of\\
+large language model agents:\\
+a technical report}}
+
+\author{Mustafa Cem B\"uy\"ukalpelli\thanks{Correspondence:
+\texttt{mustafacembuyukalpelli@gmail.com}. Code, configurations and all run
+artifacts: \url{https://github.com/mustafacem/Langsim}.}}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent
+We report a controlled study of whether a population of frozen, pretrained large
+language model (LLM) agents will evolve and then \emph{use} a shared
+communication system when natural language is unavailable as a public channel.
+Thirty agents in three communities play grounded reference games on the OASIS
+social platform; every public utterance must be composed from a closed
+64-syllable inventory, and meanings are latent feature tuples rather than words,
+so no English label can be copied. A cultural economy of energy, prestige,
+aging, prestige-weighted reproduction and an iterated-learning transmission
+bottleneck determines which conventions survive. We ran nine simulations
+(14{,}400 episodes) across three conditions and three seeds each. We find that
+(i) the population reliably produces the mechanical signatures of language
+evolution --- coinage, transmission-driven sound change, extinction, and a
+negative frequency--length relationship; (ii) communication is reliably but
+weakly above chance in all conditions; (iii) an incentive that rewards reuse of
+established forms through the population's \emph{ecology} produces no detectable
+improvement; and (iv) making the community's standing convention \emph{visible}
+to speakers produces a large reduction in novel coinage and naming entropy,
+though its accuracy advantage over baseline is only marginal
+($p = 0.057$). We conclude that convergence in this system is limited by
+evidence propagation rather than by reward. We additionally report, in full, a
+task-design confound discovered during the study that had produced a spurious
+significant result, the statistical correction it required, and the development
+history of the instrument, in the interest of an accurate record.
+\end{abstract}
+
+\tableofcontents
+\bigskip
+
+%=======================================================================
+\section{Introduction}
+
+\subsection{Motivation}
+Large language models are trained on natural language, and when instructed to
+``invent a language'' they typically produce a transparent cipher of their
+training language: the pretraining prior dominates the request. A more
+demanding question is whether a \emph{population} of such models, placed in an
+environment where their training language is not an available public channel and
+where being understood carries consequences, will evolve a communication system
+of its own, and whether that system exhibits the diachronic properties of a
+natural language: conventionalization, dialect formation, semantic drift, sound
+change, and a frequency--length trade-off.
+
+This question sits between two literatures. Emergent-communication research
+trains randomly initialised neural agents by gradient descent until a discrete
+code appears. Iterated-learning research shows that transmitting a language
+through a bottleneck across generations induces structure. Our agents are
+\emph{frozen}: no weights are updated at any point. All adaptation is cultural,
+carried by the population's memory, its social medium, and its demography. What
+we study is therefore whether cultural evolution alone, acting on fixed
+pretrained policies, is sufficient to produce a shared code.
+
+\subsection{Research questions}
+\begin{description}[leftmargin=2.2em,style=nextline]
+  \item[RQ1] Under a hard constraint that forbids natural language in public,
+  does a population of LLM agents produce the mechanical signatures of language
+  evolution (coinage, change, extinction, length statistics)?
+  \item[RQ2] Does the resulting code support communication above the
+  task's chance baseline?
+  \item[RQ3] If communication is weak, is the limiting factor the \emph{reward}
+  structure --- specifically, that inventing a new form is nearly free --- or
+  the \emph{propagation of evidence} about existing conventions?
+\end{description}
+
+\subsection{Hypotheses}
+RQ1 and RQ2 were addressed first and motivated the hypotheses for RQ3. We state
+plainly which hypotheses were formed before which data were seen, since this
+bears on how the evidence should be weighted (Section~\ref{sec:integrity}).
+
+\begin{description}[leftmargin=2.8em,style=nextline]
+  \item[H1] The population will coin, modify and retire forms, and
+  high-frequency forms will be shorter than low-frequency forms.
+  \emph{(Formed before the ablation; tested on all runs.)}
+  \item[H2] Clean-channel accuracy will exceed the task's chance baseline.
+  \emph{(Formed before the ablation.)}
+  \item[H3] Adding an economic reward for reusing a community's established form
+  (and a penalty for coining a competing one) will increase convergence and
+  accuracy. \emph{(Formed after observing weak convergence in preliminary runs,
+  before running the ablation; this is the primary confirmatory test.)}
+  \item[H4] Making the community's standing convention visible to speakers will
+  increase convergence. \emph{(Formed after H3 was disconfirmed; this is a
+  follow-up confirmatory test, but it was motivated by the H3 result and should
+  be read as such.)}
+\end{description}
+
+%=======================================================================
+\section{Related work}
+
+\paragraph{Emergent communication.} Referential signalling games in which neural
+agents develop a discrete code are a well-established paradigm
+\cite{lazaridou2017multi,havrylov2017emergence,lazaridou2020emergent}. Measuring
+whether the emergent code is compositional --- typically via topographic
+similarity \cite{brighton2006understanding,lazaridou2018emergence} --- is a
+central concern. That literature trains agents from scratch; we hold the agents
+fixed and vary the culture around them.
+
+\paragraph{Iterated learning.} Transmission through a bottleneck across
+generations induces compressibility and structure in human and simulated
+learners \cite{kirby2008cumulative,kirby2015compression}. We implement the
+bottleneck directly: a newly born agent inherits only a bounded sample of public
+examples from a prestige-weighted parent.
+
+\paragraph{LLM agent societies.} Platforms that place many LLM agents in a
+shared social environment, of which OASIS \cite{oasis} is a large-scale example,
+are typically used to study opinion dynamics conducted in natural language. We
+invert the usual setup: natural language is forbidden in public, and we study
+the code that fills the resulting vacuum.
+
+%=======================================================================
+\section{System and methods}
+\label{sec:methods}
+
+\subsection{Overview}
+Each simulation runs for $E$ epochs. An epoch consists of $N$ communication
+\emph{episodes}, followed by ecological update (curriculum growth and referent
+drift) and demographic update (aging, death, birth). Episodes within an epoch
+are executed as a batch: all speakers are queried concurrently, all resulting
+posts are published to the social platform in a single platform step, then all
+listeners are queried, and their comments and likes are published in one step
+each. This matters for tractability: the platform refreshes its recommendation
+state once per step, so batching reduces the number of refreshes from three per
+episode to three per epoch, which reduced wall-clock cost by more than an order
+of magnitude and made the nine-run design feasible.
+
+\subsection{Meanings and episodes}
+A meaning is a latent referent represented as a discrete feature tuple, never a
+word. Objects are points in a three-dimensional feature space
+($4 \times 5 \times 3$) and places in a two-dimensional one ($4 \times 3$).
+Three episode types are sampled with fixed probabilities:
+\begin{description}[leftmargin=2.2em,style=nextline]
+  \item[Reference (0.6).] Four candidate objects; the speaker sees the target.
+  \item[Direction (0.2).] Three candidate places.
+  \item[Quantity (0.2).] Object--count pairs drawn as a complete
+  object $\times$ count grid (see Section~\ref{sec:confound} for why the grid
+  structure is essential).
+\end{description}
+The listener sees the candidate set in shuffled order and must select the
+target; only the speaker's message distinguishes them. The active inventory of
+object meanings begins at four and grows on a schedule, and \emph{ecological
+drift} periodically retires a referent in favour of a near neighbour in feature
+space, so a settled code must track a moving world.
+
+\subsection{The public language boundary}
+Every public utterance is validated before it is allowed onto the platform. The
+syllabary contains 64 syllables built from a fixed onset/nucleus/coda grammar. A
+\emph{word} is one to three syllables concatenated with no internal space; an
+\emph{utterance} is one to six space-separated words. Validation rejects:
+any word that cannot be segmented into syllabary syllables; any non-alphabetic
+token; and, because a permissive syllabary can incidentally spell a short
+English word, any item on an explicit English blocklist. Because words have
+internal structure they can carry morphology and can erode under transmission
+noise. Segmentation prefers the fewest-syllable parse.
+
+\subsection{Agents, economy and demography}
+Agents belong to one of $C$ communities and carry \emph{energy} and
+\emph{prestige}. Speaking costs energy in proportion to message length; being
+understood repays energy and raises prestige; being misunderstood costs a
+little. A per-epoch metabolic drain makes silence unsustainable. Each epoch,
+agents age; those exceeding a maximum age or exhausting energy die and are
+replaced by a child of a prestige-weighted parent from the same community. The
+child inherits only a bounded sample (the \emph{bottleneck}, $K=16$ examples) of
+the parent's public examples, so conventions must be re-learned from limited
+evidence in each generation.
+
+\subsection{Lexical pressures and the three conditions}
+\label{sec:conditions}
+Three mechanisms shape the lexicon. The first is always active; the second and
+third are the manipulated variables.
+
+\begin{description}[leftmargin=2.2em,style=nextline]
+  \item[Anti-ambiguity (always on).] Using a form already established for a
+  \emph{different} meaning is penalised in energy and prestige even when the
+  listener happens to answer correctly. Without this term, a lucky homonym is
+  rewarded as much as a distinctive form; in preliminary runs its absence caused
+  the lexicon to collapse onto a handful of forms carrying up to eleven meanings
+  each.
+  \item[Reuse incentive ($\lambda_{\text{novelty}}$).] When the speaker's
+  community already has an established form for the target meaning, coining a
+  \emph{different} form is penalised and repeating the established form is
+  rewarded, both in energy and prestige. $\lambda_{\text{novelty}}=0$ recovers
+  the baseline economics exactly. This term acts \emph{only} on the ecology ---
+  an agent's survival and its probability of being chosen as a teacher --- and
+  never on what the agent is shown when it speaks.
+  \item[Convention broadcast (on/off).] The speaker is shown its community's
+  shared \emph{convention board}: the dominant successful form per meaning,
+  recomputed once per epoch. This alters the speaker's \emph{evidence} rather
+  than its reward, allowing reuse of a form that never reached the agent's own
+  bounded memory. The board is shown to speakers only. Supplying it to the
+  listener would allow the target to be recovered by table lookup and would make
+  the task trivially solvable; this is a deliberate design decision, not an
+  oversight.
+\end{description}
+
+\noindent The three conditions are therefore:
+\begin{center}
+\begin{tabular}{lcc}
+\toprule
+Condition & $\lambda_{\text{novelty}}$ & Convention board \\
+\midrule
+Baseline  & $0$   & off \\
+Reuse     & $0.5$ & off \\
+Broadcast & $0.5$ & on  \\
+\bottomrule
+\end{tabular}
+\end{center}
+The prompt template is identical across all three conditions. Baseline
+vs.\ reuse therefore isolates \emph{reward}; reuse vs.\ broadcast isolates
+\emph{evidence}.
+
+\subsection{The social medium}
+Language decisions are made outside the platform so that every outgoing
+utterance can be validated, but OASIS is the authoritative social substrate:
+utterances are published as posts, listeners respond with comments and likes,
+the community structure is laid down as real follow edges, and the set of posts
+an agent is exposed to each epoch is read back from the platform's
+recommendation table. The recommender therefore participates in determining
+which conventions an agent encounters.
+
+\subsection{Models, channel and preflight}
+\label{sec:models}
+Agents are commodity instruction-tuned LLMs served through a single API
+provider, assigned to communities round-robin. Because models vary widely in
+their ability to emit a short well-formed answer under a tight token budget,
+each run begins with a \emph{preflight} that probes every candidate model on the
+actual constrained-utterance task (not a proxy) and admits only those clearing a
+threshold of $0.6$ over five trials.
+
+Unparseable or malformed model output is recorded as a \emph{channel error}. It
+is excluded from accuracy and never enters the cultural record. This is a
+deliberate measurement decision: conflating ``the model failed to emit a valid
+string'' with ``the listener misunderstood'' would confound instrument failure
+with the phenomenon of interest. The cost is reduced effective sample size,
+which we report.
+
+%=======================================================================
+\section{Experimental design}
+
+\subsection{Conditions and sampling}
+Three conditions $\times$ three seeds $= 9$ runs. Each run: 30 agents in 3
+communities, 40 epochs of 40 episodes ($1{,}600$ episodes per run;
+$14{,}400$ episodes total). Bottleneck $K=16$; memory 40 examples; maximum age
+10 epochs; cross-community interaction rate 0.15; mutation probability 0.06 per
+published utterance; message cost 0.03 per word. Seeds $\{701, 702, 703\}$ are
+shared across conditions, so each condition sees the same sequence of world
+states and pairings given identical upstream draws.
+
+\subsection{Measures}
+\label{sec:measures}
+We separate \emph{channel} health from \emph{communication} outcome.
+
+\begin{description}[leftmargin=2.4em,style=nextline]
+  \item[Speaker-valid rate.] Proportion of episodes in which the speaker emitted
+  a valid utterance.
+  \item[Listener-valid rate.] Proportion of published episodes in which the
+  listener returned a parseable choice.
+  \item[Clean-channel rate.] Proportion of episodes valid at both ends. All
+  accuracy figures are computed on this subset.
+  \item[Accuracy.] Proportion of clean-channel episodes in which the listener
+  selected the target.
+  \item[Naming entropy.] For each meaning named at least twice in the final
+  quarter of epochs, the Shannon entropy (bits) of its distribution over forms;
+  reported as the mean across meanings. Zero indicates one form owns the
+  meaning. This is our primary convergence measure.
+  \item[Modal share.] The fraction of a meaning's uses carried by its single
+  most frequent form, averaged across meanings.
+  \item[Novelty rate.] Proportion of valid utterances that introduce a form
+  different from the community's established form for that meaning, given that
+  an established form exists. This is the behavioural quantity the interventions
+  target.
+  \item[Frequency--length correlation.] Pearson $r$ between log frequency and
+  syllable count across forms. Negative values indicate the Zipfian pattern.
+\end{description}
+
+\subsection{Statistical approach}
+\label{sec:stats}
+\paragraph{Chance baseline.} The chance baseline is \emph{not} a constant:
+reference and quantity episodes present four candidates, direction episodes
+three. We therefore test observed successes against a Poisson--binomial null
+constructed from each episode's own candidate count. Writing $p_i$ for the
+chance probability of episode $i$, the null has mean $\mu=\sum_i p_i$ and
+variance $\sigma^2=\sum_i p_i(1-p_i)$, and we use the normal approximation
+$z=(k-\mu)/\sigma$. In our configuration the blended baseline is $26.7\%$;
+testing against a flat $25\%$ would overstate significance, and an earlier draft
+of this work did exactly that (Section~\ref{sec:integrity}).
+
+\paragraph{Between-condition tests.} For accuracy we compare the
+\emph{excess successes per episode} over each condition's own null,
+$(k_a-\mu_a)/n_a$ vs.\ $(k_b-\mu_b)/n_b$, with standard error
+$\sqrt{\sigma_a^2/n_a^2+\sigma_b^2/n_b^2}$. This pools episodes across the three
+seeds of a condition and therefore treats episodes, not runs, as the unit of
+analysis; we flag the consequences in Section~\ref{sec:threats}.
+
+\paragraph{Run-level comparisons.} Convergence measures (naming entropy,
+novelty rate, modal share) are run-level aggregates, giving $n=3$ per condition.
+With three observations per group, the exact two-sided Mann--Whitney $U$ test
+cannot produce $p<0.10$ even under perfect separation. We therefore report these
+comparisons \emph{descriptively}, with effect sizes and the exact rank
+separation, and explicitly decline to attach significance stars to them. This
+is a limitation of the design, not a result.
+
+%=======================================================================
+\section{Results}
+
+\subsection{Channel validity (precondition)}
+Channel health is a precondition for any linguistic measurement, not a finding.
+Table~\ref{tab:channel} reports it.
+
+\begin{table}[h]
+\centering
+\caption{Channel health by condition (mean $\pm$ s.d.\ over three seeds).
+Accuracy is computed only on clean-channel episodes.}
+\label{tab:channel}
+\begin{tabular}{lccc}
+\toprule
+Condition & Speaker-valid & Listener-valid & Clean channel \\
+\midrule
+Baseline  & $0.825 \pm 0.002$ & $1.000$ & $0.825$ \\
+Reuse     & $0.849 \pm 0.010$ & $0.9998$ & $0.848$ \\
+Broadcast & $0.881 \pm 0.013$ & $0.969$ & $0.854$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Speaker validity is the binding constraint in all conditions. The dominant
+failure mode is \emph{unspellable} words --- the model inventing syllables
+outside the closed inventory (610, 597 and 356 occurrences respectively across
+the three seeds of each condition) --- followed by accidental English (193, 103,
+54). The broadcast condition shows a lower listener-valid rate (0.969) driven by
+138 transient API errors rather than malformed content; because these are
+excluded rather than scored, they reduce sample size without biasing the
+outcome.
+
+\subsection{H1: the mechanical signatures of language evolution (supported)}
+Across all nine runs the population coins, modifies and retires forms. Averaged
+over seeds, the baseline condition coins $592 \pm 117$ distinct forms of which
+$62$ remain in use at the end; the broadcast condition coins $368 \pm 109$ with
+$38$ surviving. In the most converged run, $227$ of $301$ coined forms
+($75\%$) were used in a single epoch and never again, mean lifespan was
+$3.5$ epochs, and $28$ forms survived ten epochs or more.
+
+The frequency--length relationship is negative in every condition
+($r = -0.49 \pm 0.02$ baseline, $-0.41 \pm 0.11$ reuse, $-0.38 \pm 0.06$
+broadcast): frequently used forms are shorter, the Zipfian direction.
+
+Transmission noise produces genuine derivational chains. Following each form
+into its most-used descendant yields, for example,
+\texttt{brenbrovan} $\rightarrow$ \texttt{brennenvan} $\rightarrow$
+\texttt{bunnenvan} $\rightarrow$ \texttt{bunvan}: a form loses a syllable,
+the resulting form becomes the community-wide standard for its meaning, and its
+own descendants then erode further. We regard H1 as clearly supported.
+
+\subsection{H2: communication above chance (supported, small effect)}
+All three conditions exceed their own chance baseline when episodes are pooled
+across seeds (Table~\ref{tab:accuracy}). The effect is statistically
+unambiguous but small in magnitude: between $1.8$ and $4.7$ percentage points of
+excess accuracy.
+
+\begin{table}[h]
+\centering
+\caption{Accuracy against the Poisson--binomial null, pooled over three seeds.
+$n$ is clean-channel episodes; ``excess'' is observed minus expected successes
+per episode.}
+\label{tab:accuracy}
+\begin{tabular}{lrrrrrr}
+\toprule
+Condition & $n$ & Observed & Expected & Accuracy & Excess & $z$ ($p$) \\
+\midrule
+Baseline  & 3961 & 1172 & 1059.6 & $29.59\%$ & $+0.0284$ & $+4.05$ ($5.2\times10^{-5}$) \\
+Reuse     & 4072 & 1160 & 1087.1 & $28.49\%$ & $+0.0179$ & $+2.59$ ($9.6\times10^{-3}$) \\
+Broadcast & 4101 & 1289 & 1096.0 & $31.43\%$ & $+0.0471$ & $+6.83$ ($8.4\times10^{-12}$) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+At the level of individual runs the picture is noisier: two of three baseline
+seeds and one of three reuse seeds do not individually reach $p<0.05$, and one
+reuse seed is nominally below chance ($z=-0.31$). This dispersion is expected at
+$n\approx1330$ clean episodes per run and is the reason we pool.
+
+\subsection{H3: the ecological reuse incentive (not supported)}
+H3 predicted that rewarding reuse would raise convergence and accuracy. It did
+not. Accuracy under the reuse condition is if anything lower than baseline
+($28.49\%$ vs.\ $29.59\%$; difference in excess accuracy $z=+1.06$, $p=0.29$,
+i.e.\ no detectable difference). Naming entropy is unchanged
+($2.09 \pm 0.35$ vs.\ $2.10 \pm 0.15$ bits) and the novelty rate is slightly
+\emph{higher} ($36.1\%$ vs.\ $33.7\%$), the opposite of the predicted direction.
+Every run-level difference lies within one standard deviation across seeds. We
+regard H3 as disconfirmed.
+
+\paragraph{Interpretation.} Both conditions already display the speaker's own
+proven form for the target meaning and instruct reuse in the prompt; they differ
+only in whether reuse alters energy and prestige. That economic signal reaches
+behaviour only through selection --- which agents survive and are chosen as
+teachers --- across at most four generations in a 40-epoch run, while the
+in-context prompt, identical across conditions, evidently dominates the
+speaker's immediate choice. This interpretation is post hoc and motivated H4.
+
+\subsection{H4: sharing the convention (convergence supported; accuracy marginal)}
+\label{sec:h4}
+The broadcast condition changes what the speaker sees rather than what it is
+paid. Its effect on the targeted behaviour is large and consistent
+(Table~\ref{tab:ablation}).
+
+\begin{table}[h]
+\centering
+\caption{Ablation summary (mean $\pm$ s.d.\ over three seeds). Accuracy is
+pooled-episode; convergence measures are run-level aggregates with $n=3$ and are
+reported descriptively (Section~\ref{sec:stats}).}
+\label{tab:ablation}
+\begin{tabular}{lccccc}
+\toprule
+Condition & Accuracy & Naming entropy (bits) & Modal share & Novelty rate & Forms coined \\
+\midrule
+Baseline  & $29.59\%$ & $2.10 \pm 0.15$ & $0.41$ & $33.7\%$ & $592 \pm 117$ \\
+Reuse     & $28.49\%$ & $2.09 \pm 0.35$ & $0.42$ & $36.1\%$ & $588 \pm 116$ \\
+Broadcast & $31.43\%$ & $\mathbf{1.33 \pm 0.38}$ & $\mathbf{0.59}$ & $\mathbf{12.4\%}$ & $\mathbf{368 \pm 109}$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The novelty rate falls from $33.7\%$ to $12.4\%$, a relative reduction of
+$63\%$; naming entropy falls from $2.10$ to $1.33$ bits; modal share rises from
+$0.41$ to $0.59$; and the number of forms coined falls by roughly $38\%$.
+Separation at the run level is complete: every broadcast seed has lower naming
+entropy and lower novelty than every baseline seed ($U=9/9$ on both measures).
+As noted in Section~\ref{sec:stats}, with $n=3$ per group the exact two-sided
+$p$ for perfect separation is $0.10$, so we report this as a consistent,
+large-effect descriptive result rather than a significant one.
+
+\paragraph{The accuracy claim requires care.} Broadcast's accuracy advantage
+over \emph{baseline} does not reach conventional significance
+($z=-1.90$, $p=0.057$), although its advantage over the \emph{reuse} condition
+does ($z=-2.99$, $p=0.003$). We therefore state the finding as: sharing the
+convention robustly improves \emph{convergence}, while its effect on task
+accuracy is positive but marginal on this sample. Reporting the convergence
+result as though it established an accuracy gain would overstate the evidence.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  width=0.82\linewidth, height=5.4cm,
+  xlabel={epoch}, ylabel={within-epoch naming entropy (bits)},
+  ymin=0, xmin=0, xmax=40,
+  legend pos=north east, legend style={font=\small},
+  tick label style={font=\small}, label style={font=\small},
+  grid=both, grid style={gray!20},
+]
+\addplot[thick, red!70!black] coordinates {
+  (0,1.78)(4,1.10)(8,0.84)(12,1.04)(16,0.95)(20,0.98)(24,0.84)(28,1.03)(32,1.02)(36,1.07)(39,0.98)};
+\addlegendentry{baseline}
+\addplot[thick, orange!80!black, densely dashed] coordinates {
+  (0,1.67)(4,1.21)(8,1.21)(12,0.98)(16,1.25)(20,0.76)(24,1.01)(28,1.13)(32,1.26)(36,1.06)(39,0.90)};
+\addlegendentry{reuse}
+\addplot[very thick, teal] coordinates {
+  (0,1.64)(4,0.71)(8,1.09)(12,0.93)(16,0.96)(20,0.65)(24,0.61)(28,0.66)(32,0.58)(36,0.66)(39,0.73)};
+\addlegendentry{broadcast}
+\end{axis}
+\end{tikzpicture}
+\caption{Within-epoch naming entropy, averaged over three seeds per condition.
+Baseline and reuse are indistinguishable and plateau near one bit; broadcast
+separates from the mid-run onward and settles near $0.6$ bits. Note that this
+within-epoch measure is lower than the tail-pooled measure of
+Table~\ref{tab:ablation}, because the latter also captures turnover across the
+final ten epochs.}
+\label{fig:entropy}
+\end{figure}
+
+\subsection{Description of the evolved lexicon (exploratory)}
+\label{sec:lexicon}
+The analyses in this subsection are \emph{exploratory}: they characterise a
+single representative run (broadcast, seed 702, the most converged of the three)
+and were not specified in advance. They are reported to describe the phenomenon,
+not to test a hypothesis, and no inferential claims are attached.
+
+In that run, 30 meanings received at least one successful name from 301 coined
+forms. Utterances are short: mean $1.29$ words, with $375$ of $466$ successful
+namings consisting of a single word; mean $1.84$ syllables per word; 59 of the
+64 available syllables saw use. Eight of the 30 meanings had all naming
+communities agree on an identical form. Winner share (the leading form's
+proportion of a meaning's successful uses) ranges from $33\%$ to $88\%$,
+concentrated on frequently named meanings: the seven most-used meanings each
+have a single agreed form, while rarely named quantity meanings remain a scatter
+of one-off coinages. This is consistent with frequency of exposure, rather than
+any property of the meaning, driving conventionalisation.
+
+Two qualitative observations are worth recording. First, a dialect boundary
+appears: for three meanings an innovation
+(\texttt{tranznu}$\rightarrow$\texttt{transkon},
+\texttt{pinvla}$\rightarrow$\texttt{pintu}) was adopted by two communities while
+the third retained the ancestral form. Given a cross-community interaction rate
+of $0.15$, a form can saturate two communities before reaching the third; this
+is the expected mechanism for dialect formation on a sparse social graph, though
+with three communities and one run we treat it as illustrative only. Second,
+exactly one form (\texttt{pinvla}) changed its dominant meaning during the run,
+shifting between two \emph{adjacent} points in feature space while a new form
+took over its original sense. Semantic drift is thus possible in the system but
+rare, which is expected given the standing penalty on ambiguity.
+
+\paragraph{Absence of compositional structure.} Meanings that are near in
+feature space do not share syllables more than distant ones, and topographic
+similarity is near zero or slightly negative in our runs. Combined with the
+predominance of single-word utterances, we conclude that the emergent code is
+\emph{holistic}: a lexicon of arbitrary names, not a grammar. We make no claim
+of compositionality.
+
+%=======================================================================
+\section{Threats to validity and methodological record}
+\label{sec:threats}
+
+\subsection{A task-design confound, and its correction}
+\label{sec:confound}
+During analysis of a preliminary run we obtained an apparently strong result:
+quantity episodes at $40.2\%$ accuracy against a $25\%$ baseline
+($z=+5.19$). On inspection this was an artifact of our own distractor
+construction. The generator had surrounded the target with same-object and
+same-count distractors, which made the target the unique candidate whose object
+\emph{and} count both recurred in the candidate set. The target was therefore
+identifiable by set logic with the message discarded entirely. Direct testing
+confirmed that $796$ of $796$ such episodes were solvable without reading any
+word.
+
+The generator was rewritten to draw candidates as a complete
+object $\times$ count grid, so that every candidate shares its object with as
+many siblings as every other candidate does, and likewise for its count.
+Re-testing confirmed $0$ of $773$ episodes solvable by structure alone, and a
+regression test now asserts this symmetry so the confound cannot silently
+return. All results in this report were produced after the correction. We report
+this in full because the failure mode --- distractor sets that leak the answer
+--- is easy to introduce and hard to notice, and because it changed one of our
+own headline numbers from significant to withdrawn.
+
+\subsection{Correction of the chance baseline}
+\label{sec:integrity}
+An earlier analysis tested accuracy against a flat $25\%$. Because direction
+episodes present three candidates, the correct blended baseline in this
+configuration is $26.7\%$. Under the corrected Poisson--binomial null, a result
+previously reported at $p=0.009$ became $p=0.21$ and was withdrawn. All figures
+in this report use the corrected null.
+
+\subsection{Development history of the instrument}
+Several defects were found and fixed during development. We record them because
+they affect how earlier numbers should be read, and because two of them are
+instructive for similar work.
+\begin{enumerate}[leftmargin=1.6em]
+  \item \textbf{Invalid worked example in the speaker prompt.} The prompt
+  contained a hand-written example utterance that was not itself spellable from
+  the syllabary. Models imitated it and were then rejected. Speaker validity was
+  $65\%$; after generating examples from the syllabary actually shown, it rose
+  to $92\%$ in isolated testing. A regression test now asserts that every
+  example in a generated prompt validates.
+  \item \textbf{Budget accounting.} The API budget was charged once per logical
+  call while the transport layer retried up to five times, so a nominal budget
+  could issue up to five times as many requests as recorded. Metering now occurs
+  per HTTP attempt.
+  \item \textbf{Preflight threshold.} An all-or-nothing preflight gate rejected
+  models that subsequently performed at high validity, and under concurrent load
+  caused one run to fail to start. The gate was widened to a $0.6$ threshold
+  over five trials. One broadcast run failed preflight for this reason and was
+  re-run in isolation; it is included in the results.
+\end{enumerate}
+
+\subsection{Statistical threats}
+\begin{description}[leftmargin=2.2em,style=nextline]
+  \item[Unit of analysis.] Our accuracy tests pool episodes across seeds and
+  treat episodes as independent. Episodes within a run are not fully independent
+  --- they share a population, a world, and a lexicon --- so pooled $p$-values
+  are likely anti-conservative. The run-level analysis, which does not have this
+  problem, has only $n=3$ per condition. Neither analysis is fully satisfactory
+  and we report both.
+  \item[Statistical power.] With three seeds per condition, run-level tests
+  cannot reach conventional significance even under perfect separation. The
+  convergence results should be read as consistent large effects awaiting
+  replication at higher $n$, not as significance claims.
+  \item[Multiple comparisons.] We report three between-condition accuracy
+  comparisons and several descriptive measures. Under a Bonferroni correction
+  across the three accuracy comparisons ($\alpha=0.0167$), only the
+  reuse-vs-broadcast contrast ($p=0.003$) survives. The
+  baseline-vs-broadcast contrast ($p=0.057$) does not survive even uncorrected.
+  \item[Post-hoc analyses.] The lexicon description
+  (Section~\ref{sec:lexicon}) and the interpretation of the H3 null are post
+  hoc. Individual word-level claims are especially exposed: in a preliminary
+  analysis of 681 forms, exactly one survived Bonferroni correction, and we do
+  not make word-level significance claims here.
+\end{description}
+
+\subsection{Construct and external validity}
+The agents are frozen pretrained models; nothing here speaks to what a model
+would learn with weight updates. The measured object is a \emph{public} code:
+we make no claim about the models' internal representations, and in particular
+no claim that they have ceased to represent meanings in English internally. The
+world is small (a few dozen meanings), the populations are small (30 agents),
+and the horizon is short (40 epochs, roughly four generations). Results may not
+extrapolate to larger or longer settings. Only two model families passed
+preflight in most runs, so model-identity effects are not separable from
+condition effects with this design.
+
+%=======================================================================
+\section{Discussion}
+
+Our results separate two things that are easily conflated. A population of
+frozen LLMs placed under a hard channel constraint will readily generate the
+\emph{mechanics} of a language: it invents forms, those forms mutate as they are
+transmitted, most die, survivors shorten with frequency, and lineages of descent
+are recoverable. None of that requires the population to communicate well, and
+in our runs it does not: accuracy sits a few points above chance throughout.
+
+The ablation localises the obstacle. Making reuse economically advantageous had
+no detectable effect, which is initially surprising but follows from where the
+signal enters: the reward alters survival and teaching probabilities over a
+handful of generations, whereas each utterance is chosen by a frozen model
+reading a fixed prompt. Making the standing convention \emph{visible} changed
+behaviour immediately and substantially, reducing novel coinage by nearly
+two-thirds. The natural reading is that agents were not coining because
+invention was cheap, but because they frequently had no access to the
+alternative: under a bottleneck of sixteen inherited examples, an agent often
+simply had not witnessed its community's word.
+
+If that reading is right, it carries a general implication for LLM-agent
+societies: cultural convergence is likely to be limited by the information
+architecture of the population --- what each agent can see when it acts --- more
+than by the incentive structure imposed on it. Reward shaping that never reaches
+the context window may have little effect on frozen models.
+
+We are cautious about how far to push this. The convergence effect is large and
+perfectly consistent across our three seeds, but three seeds cannot establish
+significance at the run level, and the corresponding accuracy improvement is
+marginal. A population can agree on names without thereby understanding each
+other much better, and that is close to what we observe: convergence improved
+markedly while accuracy improved modestly, presumably because a listener still
+has to have learned the form that speakers have now standardised.
+
+%=======================================================================
+\section{Limitations and future work}
+
+The most direct next experiments follow from the diagnosis. If evidence
+propagation is the binding constraint, then interventions on the transmission
+channel --- a larger bottleneck, denser cross-community contact, or extending
+the shared board to listeners' \emph{learning} (as opposed to their decision) --
+should further improve convergence, and their relative effect sizes would test
+the account. Increasing the number of seeds to at least ten per condition would
+allow proper run-level inference. Lengthening runs to tens of generations would
+test whether the ecological incentive, ineffective at four generations, becomes
+effective when selection has time to act; this is a genuine confound in our H3
+result that we cannot presently rule out. Finally, the absence of compositional
+structure may be a consequence of the small meaning space; a world with
+systematically factorised meanings and far more of them would be a fairer test
+of whether these populations can build a grammar rather than a vocabulary.
+
+%=======================================================================
+\section{Conclusion}
+
+A society of frozen LLM agents, denied natural language in public, reliably
+evolves the mechanics of a language --- coinage, sound change, extinction, and
+Zipfian length --- but communicates only a few points above chance, and its
+naming does not converge on its own. Rewarding reuse of established forms
+through the population's ecology does not change this. Making the community's
+standing convention visible to speakers reduces novel coinage by roughly
+two-thirds and sharply lowers naming entropy, with a positive but marginal
+effect on accuracy. We conclude that convergence in this system is gated
+primarily by evidence propagation rather than by reward, and we have reported
+the confound, the baseline correction, and the power limitations that bound this
+conclusion.
+
+%=======================================================================
+\section*{Reproducibility and data availability}
+\addcontentsline{toc}{section}{Reproducibility and data availability}
+The simulator, the three condition configurations, the orchestration script, and
+the aggregation and analysis code are released under the MIT license at
+\url{https://github.com/mustafacem/Langsim}. Each run writes its complete public
+history: every scored interaction, per-epoch lexicon snapshots, the biography of
+every coined form (coinage epoch, originator, parent form, adopters, lifespan),
+ecological and demographic events, and the underlying platform database. No raw
+model output is stored at any point; only validated public utterances enter the
+record, which prevents invalid model text from contaminating the linguistic
+data. The full ablation is reproduced by
+\texttt{bash experiments/run\_ablation.sh} followed by
+\texttt{python -m langsim.aggregate}.
+
+\section*{Author contributions and tooling disclosure}
+\addcontentsline{toc}{section}{Author contributions and tooling disclosure}
+\emph{[To be completed by the author before circulation. If an AI coding
+assistant was used in developing the simulator, analysis code, or drafts of this
+report, current norms at most venues require that this be disclosed here; the
+author should state the nature and extent of that assistance, and retains
+responsibility for all reported results.]}
+
+\begin{thebibliography}{9}
+\small
+\bibitem{oasis} Yang, Z. et al. OASIS: Open Agent Social Interaction Simulations
+with One Million Agents. \emph{arXiv:2411.11581}, 2024.
+\bibitem{lazaridou2017multi} Lazaridou, A., Peysakhovich, A., Baroni, M.
+Multi-Agent Cooperation and the Emergence of (Natural) Language. \emph{ICLR}, 2017.
+\bibitem{havrylov2017emergence} Havrylov, S., Titov, I. Emergence of Language
+with Multi-agent Games. \emph{NeurIPS}, 2017.
+\bibitem{lazaridou2020emergent} Lazaridou, A., Baroni, M. Emergent Multi-Agent
+Communication in the Deep Learning Era. \emph{arXiv:2006.02419}, 2020.
+\bibitem{brighton2006understanding} Brighton, H., Kirby, S. Understanding
+Linguistic Evolution by Visualizing the Emergence of Topographic Mappings.
+\emph{Artificial Life}, 12(2), 2006.
+\bibitem{lazaridou2018emergence} Lazaridou, A., Hermann, K. M., Tuyls, K., Clark,
+S. Emergence of Linguistic Communication from Referential Games with Symbolic and
+Pixel Input. \emph{ICLR}, 2018.
+\bibitem{kirby2008cumulative} Kirby, S., Cornish, H., Smith, K. Cumulative
+Cultural Evolution in the Laboratory. \emph{PNAS}, 105(31), 2008.
+\bibitem{kirby2015compression} Kirby, S., Tamariz, M., Cornish, H., Smith, K.
+Compression and Communication in the Cultural Evolution of Linguistic Structure.
+\emph{Cognition}, 141, 2015.
+\end{thebibliography}
+
+\appendix
+\section{Per-run results}
+\label{app:perrun}
+All nine runs, in full. ``$z$'' is against each run's own Poisson--binomial
+null. Naming entropy and novelty are run-level aggregates over the final quarter
+of epochs.
+
+\begin{table}[h]
+\centering\small
+\begin{tabular}{llrrrr}
+\toprule
+Condition & Seed & Accuracy & $z$ & Naming entropy & Novelty rate \\
+\midrule
+Baseline  & 701 & $0.322$ & $+4.52$ & $1.889$ & $0.251$ \\
+Baseline  & 702 & $0.284$ & $+1.25$ & $2.170$ & $0.387$ \\
+Baseline  & 703 & $0.282$ & $+1.23$ & $2.245$ & $0.372$ \\
+\midrule
+Reuse     & 701 & $0.297$ & $+2.47$ & $1.609$ & $0.259$ \\
+Reuse     & 702 & $0.264$ & $-0.31$ & $2.409$ & $0.403$ \\
+Reuse     & 703 & $0.292$ & $+2.30$ & $2.260$ & $0.421$ \\
+\midrule
+Broadcast & 701 & $0.296$ & $+2.36$ & $1.855$ & $0.239$ \\
+Broadcast & 702 & $0.332$ & $+5.49$ & $0.994$ & $0.079$ \\
+Broadcast & 703 & $0.313$ & $+3.95$ & $1.131$ & $0.055$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{A slice of the evolved lexicon}
+\label{app:lexicon}
+From the broadcast condition, seed 702. Meanings are latent feature tuples,
+glossed for readability. A dash indicates a community that did not settle a form
+for that meaning within the run. Rows are ordered by total successful uses.
+
+\begin{longtable}{lllll}
+\toprule
+Meaning & Community 0 & Community 1 & Community 2 & Uses \\
+\midrule
+\endhead
+place(1,3)        & \texttt{pinvla}     & \texttt{pintu}      & \texttt{pintu}      & 55 \\
+object(3,2,3)     & \texttt{zne kun de} & \texttt{zne kun de} & \texttt{zne kun de} & 52 \\
+object(4,1,2)     & \texttt{zninsen}    & \texttt{zninsen}    & \texttt{zninsen}    & 47 \\
+object(2,5,1)     & \texttt{brennenvan} & \texttt{brennenvan} & \texttt{brennenvan} & 45 \\
+object(3,4,3)     & \texttt{vonrizo}    & \texttt{vonrizo}    & \texttt{vonrizo}    & 43 \\
+place(1,2)        & \texttt{pinvla}     & \texttt{pinvla}     & \texttt{pinvan}     & 37 \\
+place(2,1)        & \texttt{kunri}      & \texttt{znu}        & \texttt{znu}        & 36 \\
+object(1,3,1)     & \texttt{tranznu}    & \texttt{transkon}   & \texttt{transkon}   & 29 \\
+object(1,2,1)     & \texttt{znu ri}     & \texttt{znu ri}     & \texttt{znu ri}     & 23 \\
+object(4,2,3)     & \texttt{zobrenlin}  & \texttt{zobrenlin}  & \texttt{zobrenlin}  & 22 \\
+object(1,4,2)     & \texttt{broznekrin} & \texttt{znuvla}     & \texttt{znuvla}     & 16 \\
+$2\times$ object(1,3,1) & \texttt{tronko} & \texttt{tronko}   & \texttt{tronko}     & 8 \\
+$1\times$ object(4,1,2) & ---           & \texttt{von}        & \texttt{zunkomi}    & 7 \\
+$2\times$ object(3,2,3) & \texttt{zenvlonen} & \texttt{tinsenbo} & \texttt{vlenzovlen} & 6 \\
+object(4,4,1)     & \texttt{zunganvlo}  & ---                 & \texttt{brenpeman}  & 6 \\
+$1\times$ object(3,4,3) & \texttt{gonribro} & \texttt{tezunmon} & \texttt{krinrizo}  & 5 \\
+$2\times$ object(3,4,3) & ---           & \texttt{tinsokru}   & \texttt{gonribro}   & 4 \\
+$2\times$ object(2,5,1) & \texttt{zonen} & \texttt{skonvon}   & ---                 & 4 \\
+$1\times$ object(1,3,1) & \texttt{znu sa} & \texttt{vlenmanko} & \texttt{zun luvla} & 4 \\
+$1\times$ object(1,2,1) & \texttt{tintin} & \texttt{tintin}   & ---                 & 3 \\
+\bottomrule
+\end{longtable}
+
+\section{Sound-change chains}
+Each chain follows a form into its most-used descendant.
+\begin{center}\small
+\begin{tabular}{l}
+\toprule
+\texttt{brenbrovan} $\rightarrow$ \texttt{brennenvan} $\rightarrow$ \texttt{bunnenvan} $\rightarrow$ \texttt{bunvan} \\
+\texttt{tranznu} $\rightarrow$ \texttt{transkon} $\rightarrow$ \texttt{kun transkon} \\
+\texttt{zninsen} $\rightarrow$ \texttt{zninsen kosa} \\
+\texttt{znuvla} $\rightarrow$ \texttt{deznuvla} \\
+\texttt{tintin} $\rightarrow$ \texttt{tintinbra} \\
+\texttt{vlunron} $\rightarrow$ \texttt{vlun} \\
+\texttt{znu kun} $\rightarrow$ \texttt{bo kun} \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\end{document}
