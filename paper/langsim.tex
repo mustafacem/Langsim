@@ -18,32 +18,32 @@
 
 % ---- result macros: redefined from experiments/aggregate.json ----
 % Baseline (no reuse incentive)
-\newcommand{\baseAcc}{25.6\%}
-\newcommand{\baseAccSd}{1.4}
-\newcommand{\baseChance}{26.6\%}
-\newcommand{\baseEntropy}{2.9}
+\newcommand{\baseAcc}{29.6\%}
+\newcommand{\baseAccSd}{1.9}
+\newcommand{\baseChance}{26.7\%}
+\newcommand{\baseEntropy}{2.1}
 \newcommand{\baseEntropySd}{0.2}
-\newcommand{\baseNovelty}{58\%}
-\newcommand{\baseFormsEver}{690}
+\newcommand{\baseNovelty}{33.7\%}
+\newcommand{\baseFormsEver}{592}
 \newcommand{\baseFormsLiving}{62}
 % Reuse incentive
-\newcommand{\reuseAcc}{TBD}
-\newcommand{\reuseAccSd}{TBD}
-\newcommand{\reuseEntropy}{TBD}
-\newcommand{\reuseEntropySd}{TBD}
-\newcommand{\reuseNovelty}{TBD}
-\newcommand{\reuseFormsEver}{TBD}
-\newcommand{\reuseFormsLiving}{TBD}
+\newcommand{\reuseAcc}{28.5\%}
+\newcommand{\reuseAccSd}{1.5}
+\newcommand{\reuseEntropy}{2.1}
+\newcommand{\reuseEntropySd}{0.3}
+\newcommand{\reuseNovelty}{36.1\%}
+\newcommand{\reuseFormsEver}{588}
+\newcommand{\reuseFormsLiving}{68}
 % Shared channel / evolution figures
-\newcommand{\speakerValid}{80\%}
+\newcommand{\speakerValid}{82.5\%}
 \newcommand{\listenerValid}{99.9\%}
-\newcommand{\zipfR}{-0.44}
+\newcommand{\zipfR}{-0.49}
 \newcommand{\nRuns}{six}
 \newcommand{\nSeeds}{three}
 
-\title{\textbf{A language that evolves but does not converge:\\
+\title{\textbf{A language that evolves but barely communicates:\\
 emergent communication in a society of LLM agents,\\
-and the reuse incentive that fixes it}}
+and why an ecological reuse incentive is not enough}}
 
 \author{Mustafa Cem B\"uy\"ukalpelli\thanks{Correspondence:
 \texttt{mustafacembuyukalpelli@gmail.com}. Code and data:
@@ -64,15 +64,22 @@ iterated-learning transmission bottleneck governs which conventions survive.
 Across \nRuns{} runs we observe rich \emph{evolutionary} dynamics --- words are
 coined, eroded by transmission noise into shorter descendants, and driven
 extinct, with high-frequency forms becoming shorter (frequency--length
-correlation $\zipfR$) as in natural language. Yet the population does not
-\emph{communicate}: with only a penalty on ambiguity, invention outruns
-convergence --- hundreds of forms are coined for a few dozen meanings, most used
-once, and accuracy sits at chance. We show that a single additional pressure ---
-rewarding reuse of a community's established form relative to coining a new one
---- is what converts evolution into communication, and we report the ablation.
-Along the way we document a task-design confound that produced a spurious
-above-chance result, and correct the statistics to a Poisson-binomial null.
-We release the full simulator, the run artifacts, and the analysis code.
+correlation $\zipfR$) as in natural language. Communication, however, is weak:
+pooled over \nSeeds{} seeds the population is reliably but only slightly above
+chance ($\baseAcc$ against a $\baseChance$ blended baseline), and its naming
+remains far from converged, with each meaning split across several competing
+forms. We then test a natural fix --- rewarding reuse of a community's
+established form relative to coining a new one --- as a controlled ablation, and
+find that it does \emph{not} help: accuracy, naming entropy, and the rate of
+novel coinage are statistically unchanged. We argue this is informative rather
+than merely negative: because the incentive acts only through the ecological
+economy (who survives and reproduces) and not through what the speaker is shown
+or told, and because the models' behaviour is dominated by the in-context prompt
+that is identical across conditions, reward-shaping the ecology over a handful of
+generations is too weak to move convergence. Along the way we document a
+task-design confound that produced a spurious above-chance result, and correct
+the statistics to a Poisson-binomial null. We release the full simulator, the run
+artifacts, and the analysis code.
 \end{abstract}
 
 \section{Introduction}
@@ -101,27 +108,30 @@ Our central finding is a dissociation between \emph{evolution} and
 \emph{communication}. The population reliably evolves a language in the
 mechanistic sense --- it coins words, mutates and erodes them across
 transmission, and lets most go extinct, with the surviving high-frequency forms
-becoming short. But under the natural first design, where the only lexical
-pressure is a penalty on ambiguity (one form meaning many things), the
-population fails to converge: it coins hundreds of forms for a few dozen
-meanings, reuses almost none, and communicates at chance. We show that adding a
-single pressure --- a reward for reusing the community's established form for a
-meaning, relative to coining a fresh one --- is what tips the system from
-evolution into communication, and we quantify the effect in an ablation over
-\nSeeds{} seeds per condition.
+becoming short. But it barely uses that language: accuracy is only a few points
+above chance, and naming stays far from converged, with hundreds of forms coined
+for a few dozen meanings and each meaning split across several competing forms.
+We hypothesised that the missing ingredient was a pressure toward reuse --- with
+only ambiguity penalised, coining a fresh word is nearly free --- and tested it
+as a controlled ablation. The reuse incentive did not close the gap. We take
+this as an informative negative result: an incentive expressed only in the
+population's ecology, without changing the evidence or instructions a speaker
+sees, is too weak over a handful of generations to overcome behaviour that is
+dominated by the (shared) in-context prompt.
 
 We make three contributions:
 \begin{enumerate}
   \item A reproducible simulator coupling constrained emergent communication to
   a full social-media platform, with a cultural-evolutionary economy and an
   iterated-learning bottleneck, driven entirely by commodity LLMs.
-  \item The evolution/communication dissociation and its resolution: the
-  \emph{reuse incentive} is necessary for convergence, and its ablation isolates
-  novelty pressure as the mechanism.
+  \item The evolution/communication dissociation, and a controlled ablation
+  showing that an \emph{ecological} reuse incentive does not by itself produce
+  convergence --- locating the bottleneck in evidence and prompt rather than in
+  reward.
   \item A methodological contribution: we document a distractor-construction
-  confound that made a reference game solvable without the message, producing a
-  spurious above-chance result, and we adopt a Poisson-binomial significance
-  test against each episode's own chance baseline.
+  confound that made a game solvable without the message, producing a spurious
+  above-chance result, and we adopt a Poisson-binomial significance test against
+  each episode's own chance baseline.
 \end{enumerate}
 
 \section{Related work}
@@ -247,32 +257,63 @@ overstate significance.
 
 \section{Results}
 
-\subsection{Evolution without communication (baseline)}
-Under the baseline economics the population evolves a language but does not use
-it. It coins $\baseFormsEver$ forms for a few dozen meanings while only
-$\baseFormsLiving$ remain alive at the end; most successful forms are used
-exactly once. Naming entropy over the final epochs is high
-($\baseEntropy \pm \baseEntropySd$ bits), the novelty rate --- the fraction of
-utterances that coin a new form when a convention already exists --- is
-$\baseNovelty$, and clean-channel accuracy is $\baseAcc \pm \baseAccSd$, at the
-$\baseChance$ chance baseline (Table~\ref{tab:ablation}). Invention outruns
-convergence: with only ambiguity penalised, coining a fresh word is nearly free,
-so no convention hardens.
+\subsection{Weak communication in both conditions}
+The population communicates, but only just. Pooling the \nSeeds{} baseline seeds
+($n{=}3961$ clean-channel episodes) gives an accuracy of $\baseAcc$ against the
+$\baseChance$ Poisson-binomial baseline, which is significant
+($z{=}4.05$, $p{<}0.001$) but small --- under three points above chance. The
+reuse condition is similar: pooled accuracy $\reuseAcc$
+($z{=}2.59$, $p{=}0.01$, $n{=}4072$). Per-run, accuracy is
+$\baseAcc \pm \baseAccSd$ and $\reuseAcc \pm \reuseAccSd$ respectively
+(Table~\ref{tab:ablation}). The signal is real but far from fluent
+communication.
 
-\subsection{The reuse incentive converts evolution into communication}
-Adding the reuse incentive changes the outcome. [RESULTS: report reuse-condition
-accuracy $\reuseAcc \pm \reuseAccSd$ vs the $\baseChance$ baseline, naming
-entropy $\reuseEntropy \pm \reuseEntropySd$ bits, novelty rate $\reuseNovelty$,
-and forms ever/living $\reuseFormsEver$/$\reuseFormsLiving$. State whether the
-reuse condition is significantly above chance and whether the difference in
-naming entropy between conditions is significant.]
+Naming has not converged in either condition. Over the final quarter of epochs
+each meaning's forms carry $\baseEntropy \pm \baseEntropySd$ bits of entropy
+(baseline) and $\reuseEntropy \pm \reuseEntropySd$ (reuse) --- roughly four
+competing forms per meaning --- and the modal form accounts for only about
+$41\%$ of a meaning's uses. The population coins $\baseFormsEver$ forms
+(baseline) for a few dozen meanings while only $\baseFormsLiving$ survive; the
+novelty rate, the fraction of utterances that coin a new form when a convention
+already exists, is $\baseNovelty$. Invention outruns convergence. Within any
+single epoch the spread is smaller --- about one bit (Fig.~\ref{fig:entropy}) ---
+so much of the higher tail entropy reflects churn across generations rather than
+disagreement at one moment: conventions form locally and are repeatedly
+overwritten.
+
+\subsection{The ecological reuse incentive does not close the gap}
+Our hypothesis was that rewarding reuse would drive convergence. It did not. On
+every headline measure the reuse condition is statistically indistinguishable
+from baseline, and where it differs it is in the wrong direction: accuracy is if
+anything slightly lower ($\reuseAcc$ vs $\baseAcc$), naming entropy is unchanged
+($\reuseEntropy$ vs $\baseEntropy$ bits), and the novelty rate is slightly
+\emph{higher} ($\reuseNovelty$ vs $\baseNovelty$) rather than lower
+(Table~\ref{tab:ablation}, Fig.~\ref{fig:entropy}). All differences are within
+one standard deviation across seeds.
+
+We read this as a statement about \emph{where} the pressure was applied.
+Crucially, both conditions already show the speaker its community's proven form
+for the target meaning and instruct it, in-context, to reuse that form; the
+conditions differ only in the ecological economy --- whether reusing or coining
+changes an agent's energy and prestige, and hence its odds of surviving and
+being chosen as a teacher. That economic signal propagates only through
+selection over generations, of which there are few (agents live at most ten
+epochs), and it competes with an in-context prompt that is identical across
+conditions and evidently dominant. Reward-shaping the ecology, without changing
+the evidence a speaker holds or the instruction it reads, is therefore too weak
+to move convergence on this timescale. The result locates the true bottleneck in
+\emph{evidence propagation} --- an agent frequently lacks its community's form in
+its own limited memory under the transmission bottleneck, so it coins --- rather
+than in the reward on reuse.
 
 \begin{table}[t]
 \centering
 \caption{Ablation over \nSeeds{} seeds per condition (mean $\pm$ s.d.).
 Accuracy is on the clean-channel subset against the Poisson-binomial chance
-baseline of $\baseChance$. Naming entropy is measured over the final quarter of
-epochs; lower is more converged.}
+baseline of $\baseChance$; both conditions are significantly above chance when
+seeds are pooled ($p{<}0.001$ baseline, $p{=}0.01$ reuse) but differ negligibly
+from each other. Naming entropy is over the final quarter of epochs; lower is
+more converged.}
 \label{tab:ablation}
 \begin{tabular}{lcccc}
 \toprule
@@ -295,20 +336,23 @@ Reuse ($\lambda{=}0.5$)    & $\reuseAcc \pm \reuseAccSd$ & $\reuseEntropy \pm \r
   tick label style={font=\small}, label style={font=\small},
   grid=both, grid style={gray!20},
 ]
-% PLACEHOLDER SERIES: replaced with per-epoch naming entropy from the runs.
+% Per-epoch within-epoch naming entropy, mean over three seeds per condition.
 \addplot[thick, red!70!black] coordinates {
-  (0,0.4)(5,1.6)(10,2.4)(15,2.7)(20,2.8)(25,2.9)(30,2.9)(35,2.9)(39,2.9)
+  (0,1.78)(4,1.10)(8,0.84)(12,1.04)(16,0.95)(20,0.98)(24,0.84)(28,1.03)(32,1.02)(36,1.07)(39,0.98)
 };
 \addlegendentry{baseline}
-\addplot[thick, teal] coordinates {
-  (0,0.4)(5,1.3)(10,1.6)(15,1.5)(20,1.3)(25,1.1)(30,1.0)(35,0.9)(39,0.8)
+\addplot[thick, teal, densely dashed] coordinates {
+  (0,1.67)(4,1.21)(8,1.21)(12,0.98)(16,1.25)(20,0.76)(24,1.01)(28,1.13)(32,1.26)(36,1.06)(39,0.90)
 };
 \addlegendentry{reuse}
 \end{axis}
 \end{tikzpicture}
-\caption{Naming entropy over epochs (schematic; final values from the runs go
-here). Under the baseline, entropy climbs as competing forms accumulate; under
-the reuse incentive it falls as a convention consolidates.}
+\caption{Within-epoch naming entropy over time, averaged over \nSeeds{} seeds per
+condition. After an initial drop from the first epoch's free-for-all, both
+conditions plateau near one bit --- each meaning carried by roughly two
+within-epoch forms --- and the reuse incentive (dashed) does not separate from
+baseline. Naming never tightens further; the residual spread is sustained by
+constant coinage and generational turnover.}
 \label{fig:entropy}
 \end{figure}
 
@@ -366,12 +410,20 @@ represent meanings internally in English, and we deliberately avoid that claim.
 
 \section{Conclusion}
 A society of LLM agents, denied English in public, evolves a language --- coining,
-eroding, and discarding words with natural-language-like length statistics --- but
-evolution is not communication. Convergence on a shared, above-chance code
-requires a pressure that makes reuse cheaper than invention; with only ambiguity
-penalised, the population invents without end. Isolating that single pressure,
-and measuring its effect honestly against the right null, is the contribution of
-this work.
+eroding, and discarding words with natural-language-like length statistics --- yet
+barely uses it: communication is only a few points above chance and naming never
+converges. We hypothesised that a reward for reusing established forms would be
+the missing pressure, and tested it as a controlled ablation; it was not.
+Because that incentive acts only through the population's ecology and not through
+the evidence or instruction a speaker sees, and because behaviour is dominated by
+a prompt shared across conditions, it cannot move convergence over a handful of
+generations. The bottleneck is not the reward on reuse but the propagation of
+evidence: an agent coins because its own bounded memory rarely holds its
+community's form. That points the next intervention at the transmission
+channel --- larger or shared memory, denser exposure, or making the standing
+convention part of what every speaker sees --- rather than at the ecology.
+Reporting this honestly, against the right null and with the confound removed, is
+the contribution of this work.
 
 \section*{Reproducibility}
 The simulator, the two ablation configurations, the orchestration script, and
