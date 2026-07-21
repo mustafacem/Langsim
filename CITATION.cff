@@ -5,7 +5,7 @@ type: software
 authors:
   - family-names: "Büyükalpelli"
     given-names: "Mustafa Cem"
-repository-code: "https://github.com/USERNAME/langsim"
+repository-code: "https://github.com/mustafacem/Langsim"
 license: MIT
 keywords:
   - emergent communication
