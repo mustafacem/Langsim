@@ -15,6 +15,19 @@ from statistics import mean, pstdev
 from typing import Any
 
 
+def _condition_label(config: dict[str, Any]) -> str:
+    """Name the ablation condition from its two knobs.
+
+    baseline: no reuse incentive. reuse: reuse rewarded via the ecology only.
+    broadcast: reuse rewarded and the community convention shown to speakers.
+    """
+    if config.get("broadcast_conventions"):
+        return "broadcast"
+    if config.get("novelty_cost", 0.0):
+        return "reuse"
+    return "baseline"
+
+
 def _load_events(run: Path) -> list[dict[str, Any]]:
     path = run / "events.jsonl"
     if not path.is_file():
@@ -55,6 +68,8 @@ def run_row(run: Path) -> dict[str, Any]:
         "run": run.name,
         "seed": config["seed"],
         "novelty_cost": config.get("novelty_cost", 0.0),
+        "broadcast": config.get("broadcast_conventions", False),
+        "condition": _condition_label(config),
         "accuracy": test["accuracy"],
         "chance": test["chance"],
         "z": test["z"],
@@ -95,8 +110,7 @@ def aggregate(run_dirs: list[Path]) -> dict[str, Any]:
     rows = [run_row(run) for run in run_dirs if (run / "summary.json").is_file()]
     conditions: dict[str, list[dict[str, Any]]] = {}
     for row in rows:
-        label = "reuse" if row["novelty_cost"] else "baseline"
-        conditions.setdefault(label, []).append(row)
+        conditions.setdefault(row["condition"], []).append(row)
     per_condition = {
         label: {
             "runs": len(group),
