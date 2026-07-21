@@ -44,6 +44,13 @@ def build_parser() -> argparse.ArgumentParser:
         dest="novelty_cost",
         help="reuse incentive: penalty for coining a form when a convention exists (0 = off)",
     )
+    run.add_argument(
+        "--broadcast-conventions",
+        dest="broadcast_conventions",
+        action="store_true",
+        default=None,
+        help="show each speaker its community's shared convention board",
+    )
     run.add_argument("--seed", type=int)
     run.add_argument("--budget", type=int, help="max LLM calls this session (0 = unlimited)")
     run.add_argument(

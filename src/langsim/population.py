@@ -84,18 +84,34 @@ class Agent:
                 taken.setdefault(form, meaning)
         return taken
 
-    def render_context(self, meaning: str, limit: int = 8) -> str:
+    def render_context(
+        self, meaning: str, limit: int = 8, board: dict[str, str] | None = None
+    ) -> str:
         """Public evidence for prompts, split into reuse vs avoid.
 
         The speaker is shown the one form it should repeat and the forms it
         must not collide with, rather than an undifferentiated list it can
         copy the first line of.
+
+        A `board` is the community's shared convention table
+        (meaning -> established form). When supplied it overrides the agent's
+        own bounded memory as the source of the standing convention, so a
+        speaker can reuse a form the community agreed on even if that form
+        never reached this agent's private examples. This is the intervention
+        that targets evidence propagation rather than reward.
         """
         lines: list[str] = []
-        proven = self.proven_form(meaning)
+        proven = board.get(meaning) if board else None
+        if proven is None:
+            proven = self.proven_form(meaning)
         if proven:
             lines.append(f"THIS meaning already has a proven form: [{proven}] — reuse it exactly.")
-        taken = self.taken_forms(meaning)
+        if board:
+            taken = {
+                form: other for other, form in board.items() if other != meaning
+            }
+        else:
+            taken = self.taken_forms(meaning)
         if taken:
             listed = list(taken.items())[:limit]
             lines.append("Forms already taken by OTHER meanings — do not reuse these:")
@@ -185,6 +201,19 @@ class Population:
         """The community's dominant successful form for a meaning, if any."""
         forms = self.community_lexicon(community).get(meaning)
         return forms.most_common(1)[0][0] if forms else None
+
+    def convention_board(self, community: int) -> dict[str, str]:
+        """The community's shared convention table: meaning -> dominant form.
+
+        A public, slowly-updated record of what the community has settled on,
+        used by the broadcast intervention so a speaker's evidence is the
+        community's, not only its own bounded memory.
+        """
+        return {
+            meaning: forms.most_common(1)[0][0]
+            for meaning, forms in self.community_lexicon(community).items()
+            if forms
+        }
 
     def novelty(self, community: int, utterance: str, meaning: str) -> bool:
         """True when a convention for this meaning exists and was not reused."""

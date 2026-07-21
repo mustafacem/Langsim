@@ -37,6 +37,7 @@ class RunConfig:
     mutation_rate: float = 0.06
     message_cost: float = 0.03
     novelty_cost: float = 0.0
+    broadcast_conventions: bool = False
     seed: int = 7
     models: tuple[str, ...] = ("auto",)
     budget: int = 0

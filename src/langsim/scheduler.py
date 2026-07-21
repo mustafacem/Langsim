@@ -205,14 +205,25 @@ class SimulationRunner:
         # Each speaker gets its own RNG stream so concurrent prompt shuffling
         # stays reproducible from the run seed.
         seeds = [self.rng.randrange(2**32) for _ in turns]
+        # Under the broadcast intervention every speaker is shown its
+        # community's shared convention table, computed once per epoch so it is
+        # a slowly-updated public record rather than a per-utterance oracle.
+        boards: dict[int, dict[str, str]] = {}
+        if self.config.broadcast_conventions:
+            boards = {
+                community: self.population.convention_board(community)
+                for community in {a.community for a in self.population.agents.values()}
+            }
 
         async def one(turn: _Turn, seed: int) -> None:
+            board = boards.get(self.population[turn.sender_id].community) if boards else None
             async with self._semaphore:
                 decision = await self.speaker.produce_async(
                     self.population[turn.sender_id],
                     turn.episode,
                     turn.sender_model,
                     Random(seed),
+                    board=board,
                 )
             turn.utterance = decision.utterance
             turn.speaker_valid = decision.valid

@@ -42,7 +42,13 @@ class SpeakerPolicy:
         self.client = client
         self.validator = validator
 
-    def prompt(self, agent: Agent, episode: Episode, rng: Random) -> list[dict[str, str]]:
+    def prompt(
+        self,
+        agent: Agent,
+        episode: Episode,
+        rng: Random,
+        board: dict[str, str] | None = None,
+    ) -> list[dict[str, str]]:
         syllables = self.validator.sample_syllables(rng)
         # Worked examples must be built from the syllabary actually shown, and
         # spelled out syllable-by-syllable. A hand-written example that does
@@ -69,7 +75,7 @@ class SpeakerPolicy:
         user = (
             f"Secret target meaning: [{episode.sender_observation()}] "
             f"(task type: {episode.kind}).\n"
-            f"{agent.render_context(episode.target_signature)}\n"
+            f"{agent.render_context(episode.target_signature, board=board)}\n"
             "Give the public utterance now."
         )
         return [
@@ -88,9 +94,14 @@ class SpeakerPolicy:
         return "; ".join(picks) if picks else "'" + syllables[0] + "'"
 
     def produce(
-        self, agent: Agent, episode: Episode, model: str, rng: Random
+        self,
+        agent: Agent,
+        episode: Episode,
+        model: str,
+        rng: Random,
+        board: dict[str, str] | None = None,
     ) -> UtteranceDecision:
-        messages = self.prompt(agent, episode, rng)
+        messages = self.prompt(agent, episode, rng, board=board)
         reminder = (
             "That reply was not usable. Reply with only "
             '{"utterance": "..."} where the words are built from the syllabary.'
@@ -119,9 +130,14 @@ class SpeakerPolicy:
         return UtteranceDecision(None, False, reason, True, retries)
 
     async def produce_async(
-        self, agent: Agent, episode: Episode, model: str, rng: Random
+        self,
+        agent: Agent,
+        episode: Episode,
+        model: str,
+        rng: Random,
+        board: dict[str, str] | None = None,
     ) -> UtteranceDecision:
-        return await asyncio.to_thread(self.produce, agent, episode, model, rng)
+        return await asyncio.to_thread(self.produce, agent, episode, model, rng, board)
 
 
 class ListenerPolicy:

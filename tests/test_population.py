@@ -105,6 +105,29 @@ def test_is_homonym_detects_a_form_already_owned_by_another_meaning() -> None:
     assert population.is_homonym(community, "bagi kolu", "o:1:1:1") is None
 
 
+def test_convention_board_reports_each_meanings_dominant_form() -> None:
+    population = Population(_config(population_size=8, communities=1))
+    # Two agents settle a form for one meaning, a competing form loses.
+    population.record_interaction(0, 1, _example(meaning="o:1:1:1"), success=True)
+    population.record_interaction(2, 3, _example(meaning="o:1:1:1"), success=True)
+    other = Example(meaning="o:1:1:1", utterance="mina", success=True,
+                    speaker_id=4, epoch=0, kind="reference")
+    population.record_interaction(4, 5, other, success=True)
+    board = population.convention_board(0)
+    assert board["o:1:1:1"] == "bagi kolu"  # 2 wins beats mina's 1
+
+
+def test_board_lets_a_speaker_reuse_a_form_absent_from_its_own_memory() -> None:
+    population = Population(_config())
+    speaker = population[0]
+    assert speaker.proven_form("o:1:1:1") is None  # never seen it privately
+    board = {"o:1:1:1": "bagi kolu", "o:2:2:2": "mina ri"}
+    context = speaker.render_context("o:1:1:1", board=board)
+    assert "bagi kolu" in context and "reuse it exactly" in context
+    # A form owned by another meaning on the board is offered as off-limits.
+    assert "mina ri" in context and "do not reuse" in context
+
+
 def test_render_context_separates_the_form_to_reuse_from_forms_to_avoid() -> None:
     population = Population(_config())
     agent = population[0]
