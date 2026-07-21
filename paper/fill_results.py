@@ -72,9 +72,13 @@ def main() -> None:
     cond = agg["conditions"]
     base = cond.get("baseline", {})
     reuse = cond.get("reuse", {})
+    bcast = cond.get("broadcast", {})
 
     def g(block: dict, key: str) -> float | None:
         return (block.get(key) or {}).get("mean")
+
+    def sd(block: dict, key: str) -> float | None:
+        return (block.get(key) or {}).get("std")
 
     macros = {
         "baseAcc": _pct(g(base, "accuracy")),
@@ -95,6 +99,14 @@ def main() -> None:
         "reuseNovelty": _pct(g(reuse, "novelty_rate")),
         "reuseFormsEver": _num(g(reuse, "forms_ever"), 0),
         "reuseFormsLiving": _num(g(reuse, "forms_living"), 0),
+        "bcastAcc": _pct(g(bcast, "accuracy")),
+        "bcastAccSd": _num(((bcast.get("accuracy") or {}).get("std") or 0) * 100),
+        "bcastEntropy": _num(g(bcast, "naming_entropy")),
+        "bcastEntropySd": _num(sd(bcast, "naming_entropy")),
+        "bcastNovelty": _pct(g(bcast, "novelty_rate")),
+        "bcastModal": _num(g(bcast, "modal_share"), 2),
+        "bcastFormsEver": _num(g(bcast, "forms_ever"), 0),
+        "bcastFormsLiving": _num(g(bcast, "forms_living"), 0),
         "speakerValid": _pct(g(base, "speaker_valid_rate")),
         "zipfR": _num(g(base, "zipf_r"), 2),
     }
@@ -108,12 +120,10 @@ def main() -> None:
             count=1,
         )
 
-    base_runs = [Path(r) for r in _run_dirs() if _cost(r) == 0]
-    reuse_runs = [Path(r) for r in _run_dirs() if _cost(r) > 0]
-    if base_runs:
-        tex = _replace_series(tex, "baseline", _mean_series(base_runs))
-    if reuse_runs:
-        tex = _replace_series(tex, "reuse", _mean_series(reuse_runs))
+    for legend in ("baseline", "reuse", "broadcast"):
+        runs = [Path(r) for r in _run_dirs() if _label(r) == legend]
+        if runs:
+            tex = _replace_series(tex, legend, _mean_series(runs))
 
     TEX.write_text(tex)
     print("filled paper macros:")
@@ -134,11 +144,16 @@ def _run_dirs() -> list[str]:
     return sorted(glob.glob(str(ROOT / "outputs" / "*s70*")))
 
 
-def _cost(run: str) -> float:
+def _label(run: str) -> str:
     summary = Path(run) / "summary.json"
     if not summary.is_file():
-        return 0.0
-    return json.loads(summary.read_text())["config"].get("novelty_cost", 0.0)
+        return "baseline"
+    config = json.loads(summary.read_text())["config"]
+    if config.get("broadcast_conventions"):
+        return "broadcast"
+    if config.get("novelty_cost", 0.0):
+        return "reuse"
+    return "baseline"
 
 
 if __name__ == "__main__":

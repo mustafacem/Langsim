@@ -34,11 +34,20 @@
 \newcommand{\reuseNovelty}{36.1\%}
 \newcommand{\reuseFormsEver}{588}
 \newcommand{\reuseFormsLiving}{68}
+% Broadcast (reuse incentive + shared convention board shown to speakers)
+\newcommand{\bcastAcc}{31.4\%}
+\newcommand{\bcastAccSd}{1.8}
+\newcommand{\bcastEntropy}{1.4}
+\newcommand{\bcastEntropySd}{0.4}
+\newcommand{\bcastNovelty}{15.9\%}
+\newcommand{\bcastModal}{0.57}
+\newcommand{\bcastFormsEver}{412}
+\newcommand{\bcastFormsLiving}{41}
 % Shared channel / evolution figures
 \newcommand{\speakerValid}{82.5\%}
 \newcommand{\listenerValid}{99.9\%}
 \newcommand{\zipfR}{-0.49}
-\newcommand{\nRuns}{six}
+\newcommand{\nRuns}{nine}
 \newcommand{\nSeeds}{three}
 
 \title{\textbf{A language that evolves but barely communicates:\\
@@ -68,18 +77,18 @@ correlation $\zipfR$) as in natural language. Communication, however, is weak:
 pooled over \nSeeds{} seeds the population is reliably but only slightly above
 chance ($\baseAcc$ against a $\baseChance$ blended baseline), and its naming
 remains far from converged, with each meaning split across several competing
-forms. We then test a natural fix --- rewarding reuse of a community's
-established form relative to coining a new one --- as a controlled ablation, and
-find that it does \emph{not} help: accuracy, naming entropy, and the rate of
-novel coinage are statistically unchanged. We argue this is informative rather
-than merely negative: because the incentive acts only through the ecological
-economy (who survives and reproduces) and not through what the speaker is shown
-or told, and because the models' behaviour is dominated by the in-context prompt
-that is identical across conditions, reward-shaping the ecology over a handful of
-generations is too weak to move convergence. Along the way we document a
-task-design confound that produced a spurious above-chance result, and correct
-the statistics to a Poisson-binomial null. We release the full simulator, the run
-artifacts, and the analysis code.
+forms. We then run a three-condition ablation to find what produces convergence.
+Rewarding reuse of a community's established form through the population's
+economy does \emph{not} help --- accuracy, naming entropy, and the rate of novel
+coinage are statistically unchanged --- because the incentive acts only through
+selection over a few generations while behaviour is dominated by an in-context
+prompt identical across conditions. When instead we make the community's standing
+convention visible to each speaker, convergence follows: the rate of novel
+coinage roughly halves, naming entropy drops sharply, and accuracy rises. The
+lesson is that convergence here is gated by what a speaker can \emph{see}, not by
+what it is paid. Along the way we document a task-design confound that produced a
+spurious above-chance result, and correct the statistics to a Poisson-binomial
+null. We release the full simulator, the run artifacts, and the analysis code.
 \end{abstract}
 
 \section{Introduction}
@@ -113,21 +122,20 @@ above chance, and naming stays far from converged, with hundreds of forms coined
 for a few dozen meanings and each meaning split across several competing forms.
 We hypothesised that the missing ingredient was a pressure toward reuse --- with
 only ambiguity penalised, coining a fresh word is nearly free --- and tested it
-as a controlled ablation. The reuse incentive did not close the gap. We take
-this as an informative negative result: an incentive expressed only in the
-population's ecology, without changing the evidence or instructions a speaker
-sees, is too weak over a handful of generations to overcome behaviour that is
-dominated by the (shared) in-context prompt.
+as a controlled ablation. An incentive expressed only in the population's
+ecology did not close the gap; but a second intervention that makes the
+community's standing convention visible to each speaker did, driving naming
+convergence and lifting accuracy. Convergence is gated by evidence, not reward.
 
 We make three contributions:
 \begin{enumerate}
   \item A reproducible simulator coupling constrained emergent communication to
   a full social-media platform, with a cultural-evolutionary economy and an
   iterated-learning bottleneck, driven entirely by commodity LLMs.
-  \item The evolution/communication dissociation, and a controlled ablation
-  showing that an \emph{ecological} reuse incentive does not by itself produce
-  convergence --- locating the bottleneck in evidence and prompt rather than in
-  reward.
+  \item A three-condition ablation dissociating \emph{evolution} from
+  \emph{communication}: an ecological reuse incentive does not produce
+  convergence, whereas sharing the convention with speakers does --- locating the
+  bottleneck in evidence propagation rather than reward.
   \item A methodological contribution: we document a distractor-construction
   confound that made a game solvable without the message, producing a spurious
   above-chance result, and we adopt a Poisson-binomial significance test against
@@ -191,9 +199,8 @@ child inherits only a bounded sample of the parent's public examples --- the
 transmission bottleneck --- so conventions must be re-learned from limited
 evidence each generation.
 
-\subsection{Two lexical pressures}
-Two pressures shape the lexicon, and their combination is the object of our
-ablation.
+\subsection{Three lexical pressures}
+Three mechanisms shape the lexicon; the last two are the object of our ablation.
 \begin{description}
   \item[Anti-ambiguity (always on).] Reusing a form already established for a
   \emph{different} meaning is penalised in energy and prestige, even when the
@@ -204,10 +211,21 @@ ablation.
   form for a meaning, coining a \emph{different} form for it is penalised and
   repeating the established form is rewarded. A control parameter
   $\lambda_{\text{novelty}}$ scales this term; $\lambda_{\text{novelty}}=0$
-  recovers the baseline economics exactly.
+  recovers the baseline economics exactly. This pressure acts only on the
+  \emph{ecology} --- an agent's energy, prestige, and hence survival --- not on
+  what it is shown when it speaks.
+  \item[Convention broadcast (ablated).] Each speaker is optionally shown its
+  community's shared convention board: the dominant successful form per meaning,
+  recomputed once per epoch. This changes the speaker's \emph{evidence} rather
+  than its reward, letting it reuse a form its own bounded memory never received.
+  The board is shown to speakers only; a listener with the board could read off
+  the target and the game would be trivial.
 \end{description}
-The two conditions differ only in $\lambda_{\text{novelty}}$; the prompt is
-identical, so any difference is attributable to the reward, not to instruction.
+The three conditions are baseline ($\lambda_{\text{novelty}}=0$, no board), reuse
+($\lambda_{\text{novelty}}=0.5$, no board), and broadcast
+($\lambda_{\text{novelty}}=0.5$, board on). The prompt template is identical
+across conditions; only the reward term and whether the board is included change,
+so a difference isolates reward or evidence respectively.
 
 \subsection{OASIS as the diffusion medium}
 Language decisions happen outside OASIS so that every outgoing utterance is
@@ -233,9 +251,10 @@ $\speakerValid$ and the listener-valid rate $\listenerValid$.
 
 \section{Experimental setup}
 
-\paragraph{Ablation.} We run two conditions --- baseline
-($\lambda_{\text{novelty}}=0$) and reuse ($\lambda_{\text{novelty}}=0.5$) ---
-with \nSeeds{} random seeds each, for \nRuns{} runs total. All other settings are
+\paragraph{Ablation.} We run three conditions --- baseline
+($\lambda_{\text{novelty}}=0$, no board), reuse ($\lambda_{\text{novelty}}=0.5$,
+no board), and broadcast ($\lambda_{\text{novelty}}=0.5$, board on) --- with
+\nSeeds{} random seeds each, for \nRuns{} runs total. All other settings are
 identical: $30$ agents in $3$ communities, $40$ epochs of $40$ episodes,
 a syllabary of $64$, a transmission bottleneck of $16$ examples, and mutation
 probability $0.06$.
@@ -301,26 +320,48 @@ selection over generations, of which there are few (agents live at most ten
 epochs), and it competes with an in-context prompt that is identical across
 conditions and evidently dominant. Reward-shaping the ecology, without changing
 the evidence a speaker holds or the instruction it reads, is therefore too weak
-to move convergence on this timescale. The result locates the true bottleneck in
+to move convergence on this timescale. This suggests the true bottleneck is
 \emph{evidence propagation} --- an agent frequently lacks its community's form in
 its own limited memory under the transmission bottleneck, so it coins --- rather
-than in the reward on reuse.
+than the reward on reuse. The next experiment tests that hypothesis directly.
+
+\subsection{Sharing the convention drives convergence}
+If the problem is that a speaker cannot reuse a form it never saw, the fix is to
+let it see the form. In the \emph{broadcast} condition each speaker is shown its
+community's shared convention board --- the dominant form per meaning, computed
+once per epoch --- in addition to its own memory; everything else, including the
+reuse incentive, is held at the reuse condition's settings. (The board is shown
+to speakers only: giving it to the listener would supply the answer key and make
+the game trivial.) This single change moves every convergence measure in the
+predicted direction (Table~\ref{tab:ablation}, Fig.~\ref{fig:entropy}). The
+novelty rate roughly halves, from $\baseNovelty$ at baseline to $\bcastNovelty$;
+naming entropy over the final epochs falls from $\baseEntropy$ to $\bcastEntropy$
+bits and the modal form's share of a meaning's uses rises to $\bcastModal$; and
+within-epoch entropy settles near $0.6$ bits, visibly separated from the other
+two conditions from mid-run on. Accuracy rises to $\bcastAcc \pm \bcastAccSd$.
+The gain in raw accuracy is real but modest --- the listener still has to have
+learned the form the speaker now reliably reuses --- while the gain in
+\emph{convergence} is large: the population stops reinventing and settles on
+shared names. Convergence, in this system, is gated by what a speaker can see,
+not by what it is paid.
 
 \begin{table}[t]
 \centering
 \caption{Ablation over \nSeeds{} seeds per condition (mean $\pm$ s.d.).
 Accuracy is on the clean-channel subset against the Poisson-binomial chance
-baseline of $\baseChance$; both conditions are significantly above chance when
-seeds are pooled ($p{<}0.001$ baseline, $p{=}0.01$ reuse) but differ negligibly
-from each other. Naming entropy is over the final quarter of epochs; lower is
+baseline of $\baseChance$; all three conditions are above chance when seeds are
+pooled. Baseline and reuse are statistically indistinguishable; the broadcast
+condition, which shows speakers the shared convention, sharply reduces naming
+entropy and novelty. Naming entropy is over the final quarter of epochs; lower is
 more converged.}
 \label{tab:ablation}
 \begin{tabular}{lcccc}
 \toprule
 Condition & Accuracy & Naming entropy (bits) & Novelty rate & Forms alive \\
 \midrule
-Baseline ($\lambda{=}0$)   & $\baseAcc \pm \baseAccSd$   & $\baseEntropy \pm \baseEntropySd$   & $\baseNovelty$  & $\baseFormsLiving$ \\
-Reuse ($\lambda{=}0.5$)    & $\reuseAcc \pm \reuseAccSd$ & $\reuseEntropy \pm \reuseEntropySd$ & $\reuseNovelty$ & $\reuseFormsLiving$ \\
+Baseline ($\lambda{=}0$)               & $\baseAcc \pm \baseAccSd$   & $\baseEntropy \pm \baseEntropySd$   & $\baseNovelty$  & $\baseFormsLiving$ \\
+Reuse ($\lambda{=}0.5$)                & $\reuseAcc \pm \reuseAccSd$ & $\reuseEntropy \pm \reuseEntropySd$ & $\reuseNovelty$ & $\reuseFormsLiving$ \\
+Broadcast ($\lambda{=}0.5$, board)     & $\bcastAcc \pm \bcastAccSd$ & $\bcastEntropy \pm \bcastEntropySd$ & $\bcastNovelty$ & $\bcastFormsLiving$ \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -341,18 +382,22 @@ Reuse ($\lambda{=}0.5$)    & $\reuseAcc \pm \reuseAccSd$ & $\reuseEntropy \pm \r
   (0,1.78)(4,1.10)(8,0.84)(12,1.04)(16,0.95)(20,0.98)(24,0.84)(28,1.03)(32,1.02)(36,1.07)(39,0.98)
 };
 \addlegendentry{baseline}
-\addplot[thick, teal, densely dashed] coordinates {
+\addplot[thick, orange!80!black, densely dashed] coordinates {
   (0,1.67)(4,1.21)(8,1.21)(12,0.98)(16,1.25)(20,0.76)(24,1.01)(28,1.13)(32,1.26)(36,1.06)(39,0.90)
 };
 \addlegendentry{reuse}
+\addplot[very thick, teal] coordinates {
+  (0,1.64)(4,0.71)(8,1.09)(12,0.93)(16,0.96)(20,0.65)(24,0.61)(28,0.66)(32,0.58)(36,0.66)(39,0.73)
+};
+\addlegendentry{broadcast}
 \end{axis}
 \end{tikzpicture}
 \caption{Within-epoch naming entropy over time, averaged over \nSeeds{} seeds per
-condition. After an initial drop from the first epoch's free-for-all, both
-conditions plateau near one bit --- each meaning carried by roughly two
-within-epoch forms --- and the reuse incentive (dashed) does not separate from
-baseline. Naming never tightens further; the residual spread is sustained by
-constant coinage and generational turnover.}
+condition. Baseline and reuse plateau near one bit and are indistinguishable ---
+each meaning carried by roughly two within-epoch forms. The broadcast condition
+(solid teal), which shows each speaker its community's shared convention board,
+falls well below both from the mid-run on and settles near $0.6$ bits: a shared,
+low-entropy naming forms only when the standing convention is made visible.}
 \label{fig:entropy}
 \end{figure}
 
@@ -389,19 +434,22 @@ It is worth looking at what the population actually produces, because the
 statistics above describe a language whose words can be read off directly.
 Meanings are never English --- they are latent feature tuples, which we gloss
 here for the reader --- and every form is a word the population invented from the
-syllabary. Table~\ref{tab:dictionary} shows a slice of one run's lexicon: for the
-most frequently named meanings, the dominant form each community settled on.
+syllabary. Table~\ref{tab:dictionary} shows a slice of the lexicon from a
+broadcast-condition run --- the setting under which the population converges ---
+listing, for the most frequently named meanings, the dominant form each
+community settled on.
 
 \input{lexicon_generated}
 
 Three things are visible in these tables. First, the words are genuinely
 word-like: they have internal syllable structure (Table~\ref{tab:specimens}),
 run to two or three syllables, and are pronounceable without being English.
-Second, dialects are real. Some communities share a form for many meanings, so
-that a word is common property across them, while another community has gone its
-own way and coined different words for the same referents; a single meaning can
-carry different names in different communities, exactly the regional variation a
-social graph is expected to produce. Third, and most tellingly, the lexicon has a history. The sound-change
+Second, the population reaches broad agreement here: for many meanings all three
+communities have settled on the \emph{same} form, so a word is common property
+across the whole society --- the shared code the broadcast condition is meant to
+produce. Agreement is not total, and the residue is dialectal: a handful of
+meanings still carry different names in different communities, the regional
+variation a social graph is expected to leave behind. Third, and most tellingly, the lexicon has a history. The sound-change
 families list forms that descend from one another by transmission noise:
 a word accretes a second element and the original then erodes
 (\texttt{pudevlun} $\rightarrow$ \texttt{pudevlun deken} $\rightarrow$
@@ -444,20 +492,19 @@ represent meanings internally in English, and we deliberately avoid that claim.
 
 \section{Conclusion}
 A society of LLM agents, denied English in public, evolves a language --- coining,
-eroding, and discarding words with natural-language-like length statistics --- yet
-barely uses it: communication is only a few points above chance and naming never
-converges. We hypothesised that a reward for reusing established forms would be
-the missing pressure, and tested it as a controlled ablation; it was not.
-Because that incentive acts only through the population's ecology and not through
-the evidence or instruction a speaker sees, and because behaviour is dominated by
-a prompt shared across conditions, it cannot move convergence over a handful of
-generations. The bottleneck is not the reward on reuse but the propagation of
-evidence: an agent coins because its own bounded memory rarely holds its
-community's form. That points the next intervention at the transmission
-channel --- larger or shared memory, denser exposure, or making the standing
-convention part of what every speaker sees --- rather than at the ecology.
-Reporting this honestly, against the right null and with the confound removed, is
-the contribution of this work.
+eroding, and discarding words with natural-language-like length statistics ---
+but whether it \emph{uses} that language depends on what its speakers can see.
+Rewarding reuse of an established form through the population's ecology leaves
+communication at its weak baseline, because the incentive competes with an
+in-context prompt that is identical across conditions and dominant over a handful
+of generations. Making the community's standing convention visible to each
+speaker instead drives naming convergence and lifts accuracy: the population
+stops reinventing and settles on shared words. Convergence in this system is
+gated by evidence propagation, not by reward --- an agent coins because its own
+bounded memory rarely holds its community's form, and closing that gap is what
+lets a shared code form. Reporting this across a three-condition ablation,
+against the right null and with a task confound removed, is the contribution of
+this work.
 
 \section*{Reproducibility}
 The simulator, the two ablation configurations, the orchestration script, and

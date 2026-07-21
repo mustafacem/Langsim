@@ -94,6 +94,8 @@ _AGG_KEYS = (
     "forms_ever", "forms_living", "zipf_r",
 )
 
+assert "modal_share" in _AGG_KEYS  # used by paper/fill_results.py
+
 
 def _mean_std(values: list[float]) -> dict[str, float | None]:
     clean = [v for v in values if isinstance(v, (int, float))]
