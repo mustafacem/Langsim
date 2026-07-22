@@ -59,9 +59,10 @@ def test_write_graphs_emits_both_files(tmp_path) -> None:
         "\n".join(json.dumps(e) for e in _events()) + "\n", encoding="utf-8"
     )
     written = write_graphs(tmp_path)
-    assert set(written) == {"interaction_graph.svg", "adoption_graph.svg"}
-    for path in written.values():
-        assert path.read_text().startswith("<svg")
+    assert set(written) == {"interaction_graph.svg", "adoption_graph.svg", "networks.tex"}
+    for name, path in written.items():
+        text = path.read_text()
+        assert text.startswith("<svg" if name.endswith(".svg") else "% generated")
 
 
 def test_graph_stats_report_density_and_cross_community_share() -> None:
@@ -110,3 +111,24 @@ def test_interaction_svg_auto_thresholds_by_default() -> None:
     many = interaction_svg(_events(), min_weight=1).count("<path")
     auto = interaction_svg(_events()).count("<path")
     assert auto <= many
+
+
+def test_tikz_networks_emits_both_macros_and_colours() -> None:
+    from langsim.netgraph import tikz_networks
+
+    tex = tikz_networks(_events())
+    assert "\\newcommand{\\interactionnetwork}" in tex
+    assert "\\newcommand{\\adoptionnetwork}" in tex
+    assert tex.count("\\begin{tikzpicture}") == 2
+    assert tex.count("\\end{tikzpicture}") == 2
+    assert "\\definecolor{commA}" in tex
+    # braces must balance or the include will not compile
+    assert tex.count("{") == tex.count("}")
+
+
+def test_tikz_networks_draws_a_node_per_agent() -> None:
+    from langsim.netgraph import tikz_networks
+
+    tex = tikz_networks(_events())
+    # four agents, drawn once in each of the two pictures
+    assert tex.count("circle (") == 8
