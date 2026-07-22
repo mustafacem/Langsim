@@ -171,6 +171,61 @@ def adoption_svg(
     return "".join(parts)
 
 
+def graph_stats(events: list[dict[str, Any]]) -> dict[str, Any]:
+    """Quantities that make the drawn networks interpretable.
+
+    Reports how connected the interaction network actually is, how much of it
+    crosses community lines, and how concentrated influence is --- the last via
+    the share of downstream adoptions attributable to the top decile of
+    originators, which is a plain measure of whether a few agents seeded the
+    language or everyone did.
+    """
+    agents: dict[int, int] = {}
+    pairs: Counter = Counter()
+    cross = within = 0
+    for e in events:
+        agents[e["sender_id"]] = e["sender_community"]
+        agents[e["listener_id"]] = e["listener_community"]
+        pairs[tuple(sorted((e["sender_id"], e["listener_id"])))] += 1
+        if e["sender_community"] == e["listener_community"]:
+            within += 1
+        else:
+            cross += 1
+    n = len(agents)
+    possible = n * (n - 1) / 2 if n > 1 else 1
+
+    first: dict[str, int] = {}
+    for e in sorted(events, key=lambda x: (x["epoch"], x.get("post_id") or 0)):
+        form = e.get("utterance")
+        if form and form not in first:
+            first[form] = e["sender_id"]
+    influence: Counter = Counter()
+    for e in events:
+        form = e.get("utterance")
+        if form and e["sender_id"] != first[form]:
+            influence[first[form]] += 1
+    ranked = [c for _, c in influence.most_common()]
+    top_decile = max(1, len(agents) // 10)
+    top_share = (
+        sum(ranked[:top_decile]) / sum(ranked) if ranked and sum(ranked) else None
+    )
+
+    degrees = Counter()
+    for (a, b) in pairs:
+        degrees[a] += 1
+        degrees[b] += 1
+    return {
+        "agents": n,
+        "distinct_pairs": len(pairs),
+        "possible_pairs": int(possible),
+        "density": round(len(pairs) / possible, 4) if possible else None,
+        "mean_degree": round(sum(degrees.values()) / n, 2) if n else None,
+        "cross_community_share": round(cross / (cross + within), 4) if (cross + within) else None,
+        "originators": len(set(first.values())),
+        "influence_top_decile_share": round(top_share, 4) if top_share is not None else None,
+    }
+
+
 def write_graphs(run: Path, out_dir: Path | None = None) -> dict[str, Path]:
     """Write both graphs beside the run (or into `out_dir`)."""
     run = Path(run)

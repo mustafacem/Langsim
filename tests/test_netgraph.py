@@ -62,3 +62,23 @@ def test_write_graphs_emits_both_files(tmp_path) -> None:
     assert set(written) == {"interaction_graph.svg", "adoption_graph.svg"}
     for path in written.values():
         assert path.read_text().startswith("<svg")
+
+
+def test_graph_stats_report_density_and_cross_community_share() -> None:
+    from langsim.netgraph import graph_stats
+
+    stats = graph_stats(_events())
+    assert stats["agents"] == 4
+    assert stats["possible_pairs"] == 6
+    assert 0 < stats["density"] <= 1
+    # one of six events crosses a community boundary (agent 0 -> agent 2)
+    assert stats["cross_community_share"] == round(1 / 6, 4)
+    assert stats["originators"] >= 1
+
+
+def test_influence_concentration_is_reported_when_forms_are_adopted() -> None:
+    from langsim.netgraph import graph_stats
+
+    stats = graph_stats(_events())
+    assert stats["influence_top_decile_share"] is not None
+    assert 0 < stats["influence_top_decile_share"] <= 1
