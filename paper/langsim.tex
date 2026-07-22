@@ -329,6 +329,7 @@ its own limited memory under the transmission bottleneck, so it coins --- rather
 than the reward on reuse. The next experiment tests that hypothesis directly.
 
 \subsection{Sharing the convention drives convergence}
+\label{sec:h4}
 If the problem is that a speaker cannot reuse a form it never saw, the fix is to
 let it see the form. In the \emph{broadcast} condition each speaker is shown its
 community's shared convention board --- the dominant form per meaning, computed
@@ -439,35 +440,75 @@ originate relatively few forms that achieve wide uptake, while the busiest
 speakers need not be influential, consistent with prestige operating as a
 selection pressure on conventions rather than a reward for talking.
 
+\subsection{Behaviour at larger scale}
+\label{sec:scale}
+To check that the effect is not an artefact of a small population, we ran a
+single larger simulation in the broadcast condition: 60 agents in four
+communities, 60 epochs of 60 episodes ($3{,}600$ episodes), with a wider world
+of 34 possible meanings. Because it is one run it adds no independent
+statistical weight to the ablation of Section~\ref{sec:h4}; we report it as a
+scale demonstration and as the source of the lexicon documented below.
+
+The qualitative picture holds and sharpens. Clean-channel accuracy is $27.8\%$
+against a uniform $25\%$ baseline ($z=+3.60$, $p=3.2\times10^{-4}$, $n=3120$);
+the novelty rate falls to $7.9\%$, lower than any run in the ablation; and
+cross-community agreement --- the share of meanings for which every naming
+community uses the same word --- rises monotonically across the run, from $12\%$
+in the first ten epochs to $60\%$ in the last twenty. That monotone curve is
+cleaner than anything the three-community runs produced, which is what one would
+expect if convergence is driven by accumulated exposure.
+
+The social structure behaves as configured, which is a useful end-to-end check:
+$14.3\%$ of interactions crossed a community boundary against the $15\%$
+specified. Two network facts are worth recording. Of $1{,}770$ possible agent
+pairs, $844$ ever exchanged a message, giving each agent about $28$ partners.
+And while \emph{all sixty} agents coined at least one form, the top decile of
+originators account for $39.6\%$ of all downstream adoptions: invention is
+universal, uptake is not. The population converges on words seeded by a
+minority, which is what the prestige-weighted teaching mechanism is built to
+produce.
+
 \section{The evolved languages}
 \label{sec:languages}
 It is worth looking at what the population actually produces, because the
 statistics above describe a language whose words can be read off directly.
 Meanings are never English --- they are latent feature tuples, which we gloss
 here for the reader --- and every form is a word the population invented from the
-syllabary. Table~\ref{tab:dictionary} shows a slice of the lexicon from a
-broadcast-condition run --- the setting under which the population converges ---
-listing, for the most frequently named meanings, the dominant form each
-community settled on.
+syllabary. Table~\ref{tab:dictionary} shows a slice of the lexicon from a large
+broadcast-condition run --- 60 agents in four communities over 3{,}600 episodes,
+described in Section~\ref{sec:scale} --- listing, for the most frequently named
+meanings, the dominant form each community settled on. The complete dictionary,
+the syllable inventory, and a census of every surviving form are in the
+appendices.
 
 \input{lexicon_generated}
 
 Three things are visible in these tables. First, the words are genuinely
 word-like: they have internal syllable structure (Table~\ref{tab:specimens}),
 run to two or three syllables, and are pronounceable without being English.
-Second, the population reaches broad agreement here: for many meanings all three
-communities have settled on the \emph{same} form, so a word is common property
-across the whole society --- the shared code the broadcast condition is meant to
-produce. Agreement is not total, and the residue is dialectal: a handful of
-meanings still carry different names in different communities, the regional
-variation a social graph is expected to leave behind. Third, and most tellingly, the lexicon has a history. The sound-change
-families list forms that descend from one another by transmission noise:
-a word accretes a second element and the original then erodes
-(\texttt{pudevlun} $\rightarrow$ \texttt{pudevlun deken} $\rightarrow$
-\texttt{pude deken}), or a leading syllable is lost outright
-(\texttt{znumon} $\rightarrow$ \texttt{nomon}). These are not designed; they are
-what a lineage of frozen LLMs does to a word passed repeatedly through a noisy,
-bottlenecked channel.
+Second, the population reaches broad agreement: for eleven of the 42 named
+meanings all four communities settled on the \emph{same} form, so words such as
+\texttt{pindin}, \texttt{zaronbro} and \texttt{kruzunba} are common property
+across the whole society. Agreement is not total, and the residue is dialectal:
+the remaining meanings carry different names in different communities, the
+regional variation a social graph is expected to leave behind, concentrated on
+the meanings that came up least often. Third, and most tellingly, the lexicon has
+a history. The sound-change families list forms that descend from one another by
+transmission noise. These are not designed; they are what a lineage of frozen
+LLMs does to a word passed repeatedly through a noisy, bottlenecked channel.
+
+\paragraph{A word family.} The clearest case runs
+\texttt{pinvla} $\rightarrow$ \texttt{pindin} $\rightarrow$ \texttt{pintron}
+$\rightarrow$ \texttt{tron} $\rightarrow$ \texttt{ko}, a form eroding across five
+stages. What makes it notable is that three members of this lineage are
+simultaneously live words in the dictionary, naming three \emph{different}
+places: \texttt{pinvla} for place(2,2), \texttt{pindin} for place(2,1) --- agreed
+by all four communities --- and \texttt{pintron} for place(3,2). A single
+ancestral form, passed through a noisy channel, threw off descendants that the
+population then recruited for distinct referents. Nothing in the design asks for
+this; it is the kind of differentiation a word family undergoes in a natural
+language, and it is available for inspection in
+Appendix~\ref{app:survivors}, where each form carries its parent.
 
 We stress the limits alongside the display. Many meanings are named by more than
 one surviving form even within a community --- the residual naming entropy
@@ -553,9 +594,9 @@ Compression and Communication in the Cultural Evolution of Linguistic Structure.
 \section{Inspecting the evolved language}
 \label{app:howto}
 The appendices that follow document one run's language in full so that the
-claims in the body can be checked rather than taken on trust. The run is the
-most converged of the broadcast condition; every other run is released in the
-same form.
+claims in the body can be checked rather than taken on trust. The run is the large
+broadcast-condition simulation of Section~\ref{sec:scale}; every other run is
+released in the same form.
 
 Appendix~\ref{app:fulldict} lists every meaning that received a name, with each
 community's dominant form. Appendix~\ref{app:syllabary} gives the syllable
@@ -567,7 +608,7 @@ sound-change chains.
 
 Three caveats govern how these tables should be read. First, a listed form is
 the \emph{dominant} form for that meaning in that community, not the only one:
-naming entropy in the final epochs is $\bcastEntropy$ bits, so most meanings
+naming entropy in the final epochs of that run is $1.76$ bits, so most meanings
 retain competing forms. Second, the dictionary is assembled from successful
 episodes only, so it describes the code that worked, not everything uttered.
 Third, these tables describe a single run; the quantitative claims in the body
