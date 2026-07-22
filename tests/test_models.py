@@ -80,3 +80,42 @@ def test_build_pool_accepts_explicit_model_ids() -> None:
     client = EchoClient(good={"x/y"})
     pool, _ = build_pool(client, ["x/y"], communities=3)
     assert pool == ("x/y",)
+
+
+class FlakyTransportClient(EchoClient):
+    """Raises transport errors on the first `n` calls, then answers well."""
+
+    def __init__(self, n_errors: int) -> None:
+        super().__init__(good={"m"})
+        self.n_errors = n_errors
+        self.seen = 0
+
+    def complete(self, messages, model, max_tokens):
+        self.seen += 1
+        if self.seen <= self.n_errors:
+            raise OpenRouterError("OpenRouter HTTP 429: Provider returned error", status=429)
+        return super().complete(messages, model, max_tokens)
+
+
+def test_transport_errors_are_not_counted_as_capability_failures() -> None:
+    # Two upstream failures then three good answers: the model is capable and
+    # must pass, because 3/3 measured trials succeeded.
+    result = probe_model(FlakyTransportClient(2), "m")
+    assert result.transport_errors == 2
+    assert result.conclusive == 3
+    assert result.successes == 3
+    assert result.passed
+
+
+def test_a_model_that_is_mostly_unreachable_yields_no_verdict() -> None:
+    # Only two trials ever measured the model: too few to judge it either way.
+    result = probe_model(FlakyTransportClient(3), "m")
+    assert result.conclusive == 2
+    assert not result.passed
+
+
+def test_capability_failures_still_reject() -> None:
+    # Reachable every time, but never produces a valid answer.
+    result = probe_model(EchoClient(good=set()), "bad/model")
+    assert result.transport_errors == 0
+    assert not result.passed

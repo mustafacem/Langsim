@@ -25,6 +25,12 @@ class ProbeResult:
     trials: int
     successes: int
     passed: bool
+    transport_errors: int = 0
+
+    @property
+    def conclusive(self) -> int:
+        """Trials that actually measured the model rather than the network."""
+        return self.trials - self.transport_errors
 
 
 # The gate exists to exclude models that cannot do the task at all (observed
@@ -33,6 +39,9 @@ class ProbeResult:
 # the probe is deliberately wider and more forgiving than it first was.
 DEFAULT_PROBE_TRIALS = 5
 DEFAULT_PROBE_THRESHOLD = 0.6
+# A model must be measured at least this many times for a verdict to mean
+# anything; below it we cannot distinguish incapable from unreachable.
+MIN_CONCLUSIVE_TRIALS = 3
 
 
 def probe_model(
@@ -46,24 +55,38 @@ def probe_model(
     An echo alone is not predictive: models have passed it and then burned
     their whole budget reasoning about the speaker task. The probe must be
     the task.
+
+    Transport failures (upstream rate limits, provider outages) are counted
+    separately and excluded from the ratio. Scoring them as capability
+    failures conflates ``this model cannot do the task'' with ``this provider
+    is busy right now'', which caused models that had passed at 3/5 to score
+    1/5 minutes later during an upstream rate-limiting episode.
     """
     validator = LanguageValidator()
     successes = 0
+    transport = 0
     for trial in range(trials):
         if trial == 0:
-            passed = _echo_trial(client, model_id, value=11)
+            outcome = _echo_trial(client, model_id, value=11)
         else:
-            passed = _utterance_trial(client, model_id, validator, trial)
-        successes += int(passed)
+            outcome = _utterance_trial(client, model_id, validator, trial)
+        if outcome is None:
+            transport += 1
+        else:
+            successes += int(outcome)
+    conclusive = trials - transport
+    passed = conclusive >= MIN_CONCLUSIVE_TRIALS and successes / conclusive >= threshold
     return ProbeResult(
         model_id=model_id,
         trials=trials,
         successes=successes,
-        passed=successes / trials >= threshold,
+        passed=passed,
+        transport_errors=transport,
     )
 
 
-def _echo_trial(client: ChatClient, model_id: str, value: int) -> bool:
+def _echo_trial(client: ChatClient, model_id: str, value: int) -> bool | None:
+    """True/False on a measured answer; None if the call never got through."""
     messages = [
         {
             "role": "system",
@@ -76,19 +99,22 @@ def _echo_trial(client: ChatClient, model_id: str, value: int) -> bool:
         {"role": "user", "content": f"The value is {value}."},
     ]
     try:
-        payload = parse_json_object(
-            client.complete(messages, model_id, max_tokens=PROBE_MAX_TOKENS)
-        )
+        response = client.complete(messages, model_id, max_tokens=PROBE_MAX_TOKENS)
     except DailyQuotaExhausted:
         raise
-    except (OpenRouterError, ValueError):
+    except OpenRouterError:
+        return None  # never reached the model; not a capability verdict
+    try:
+        payload = parse_json_object(response)
+    except ValueError:
         return False
     return str(payload.get("echo")) == str(value)
 
 
 def _utterance_trial(
     client: ChatClient, model_id: str, validator: LanguageValidator, trial: int
-) -> bool:
+) -> bool | None:
+    """True/False on a measured answer; None if the call never got through."""
     syllabary = " ".join(validator.syllables)
     messages = [
         {
@@ -116,7 +142,7 @@ def _utterance_trial(
     except DailyQuotaExhausted:
         raise
     except OpenRouterError:
-        return False
+        return None  # never reached the model; not a capability verdict
     candidate = extract_utterance(response, validator, validator.max_words)
     return validator.validate(candidate).accepted
 
@@ -156,7 +182,12 @@ def build_pool(
         if len(survivors) >= communities:
             break
     if not survivors:
-        failed = ", ".join(f"{r.model_id} ({r.successes}/{r.trials})" for r in results)
+        failed = ", ".join(
+            f"{r.model_id} ({r.successes}/{r.conclusive} measured"
+            + (f", {r.transport_errors} unreachable" if r.transport_errors else "")
+            + ")"
+            for r in results
+        )
         raise OpenRouterError(
             f"No candidate model passed preflight. Probed: {failed or 'none'}"
         )

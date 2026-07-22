@@ -7,6 +7,7 @@
 \usepackage[margin=1in]{geometry}
 \usepackage{amsmath,amssymb}
 \usepackage{booktabs}
+\usepackage{longtable}
 \usepackage{graphicx}
 \usepackage{microtype}
 \usepackage{xcolor}
@@ -125,8 +126,9 @@ We hypothesised that the missing ingredient was a pressure toward reuse --- with
 only ambiguity penalised, coining a fresh word is nearly free --- and tested it
 as a controlled ablation. An incentive expressed only in the population's
 ecology did not close the gap; but a second intervention that makes the
-community's standing convention visible to each speaker did, driving naming
-convergence and lifting accuracy. Convergence is gated by evidence, not reward.
+community's standing convention visible to each speaker did, sharply reducing
+novel coinage and naming entropy, with a smaller and only marginal gain in task
+accuracy. Convergence is gated by evidence, not reward.
 
 We make three contributions:
 \begin{enumerate}
@@ -545,5 +547,45 @@ Cultural Evolution in the Laboratory. \emph{PNAS}, 105(31), 2008.
 Compression and Communication in the Cultural Evolution of Linguistic Structure.
 \emph{Cognition}, 141, 2015.
 \end{thebibliography}
+
+\appendix
+
+\section{Inspecting the evolved language}
+\label{app:howto}
+The appendices that follow document one run's language in full so that the
+claims in the body can be checked rather than taken on trust. The run is the
+most converged of the broadcast condition; every other run is released in the
+same form.
+
+Appendix~\ref{app:fulldict} lists every meaning that received a name, with each
+community's dominant form. Appendix~\ref{app:syllabary} gives the syllable
+inventory actually used. Appendix~\ref{app:survivors} is a census of the forms
+alive at the end of the run, each with the epoch it was coined, the agent that
+coined it, its parent form where it descends from another, its adopters, and how
+many meanings it carries. Appendix~\ref{app:chains} lists the recovered
+sound-change chains.
+
+Three caveats govern how these tables should be read. First, a listed form is
+the \emph{dominant} form for that meaning in that community, not the only one:
+naming entropy in the final epochs is $\bcastEntropy$ bits, so most meanings
+retain competing forms. Second, the dictionary is assembled from successful
+episodes only, so it describes the code that worked, not everything uttered.
+Third, these tables describe a single run; the quantitative claims in the body
+are averaged over three seeds per condition, and individual words should not be
+read as replicable across seeds --- the \emph{statistics} of the lexicon
+replicate, the particular words do not.
+
+For deeper inspection, each released run directory contains
+\texttt{events.jsonl} (one scored interaction per line, including the utterance,
+the meaning, the speaker, the listener and the outcome),
+\texttt{evolution.json} (the biography of every form ever coined),
+\texttt{lexicon\_history.jsonl} (a per-epoch snapshot of each community's
+lexicon), and the platform database with the posts, comments, likes and follows.
+The command \texttt{python -m langsim.netgraph <run-dir>} renders the
+interaction and adoption networks for a run, and
+\texttt{python paper/build\_lexicon.py <run-dir>} regenerates these appendices
+for any run.
+
+\input{lexicon_appendix}
 
 \end{document}

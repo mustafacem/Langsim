@@ -1,0 +1,64 @@
+import json
+import re
+
+from langsim.netgraph import adoption_svg, interaction_svg, write_graphs
+
+
+def _event(sender, listener, sc, lc, utterance="bagi", epoch=0, post_id=1):
+    return {
+        "epoch": epoch, "kind": "reference",
+        "sender_id": sender, "listener_id": listener,
+        "sender_community": sc, "listener_community": lc,
+        "utterance": utterance, "post_id": post_id,
+        "clean_channel": True, "success": True,
+    }
+
+
+def _events():
+    return [
+        _event(0, 1, 0, 0, post_id=1),
+        _event(1, 0, 0, 0, post_id=2),
+        _event(0, 1, 0, 0, post_id=3),
+        _event(2, 3, 1, 1, "kolu", post_id=4),
+        # agent 3 later reuses agent 2's coinage -> an adoption edge
+        _event(3, 2, 1, 1, "kolu", epoch=1, post_id=5),
+        _event(0, 2, 0, 1, post_id=6),
+    ]
+
+
+def test_interaction_graph_has_one_node_per_agent_and_closes() -> None:
+    svg = interaction_svg(_events(), size=400, min_weight=1)
+    assert svg.startswith("<svg") and svg.endswith("</svg>")
+    assert svg.count("<circle") == 4  # agents 0..3
+    # every coordinate must fall inside the viewBox
+    for value in re.findall(r"c[xy]='([\d.]+)'", svg):
+        assert 0 <= float(value) <= 400
+
+
+def test_interaction_edges_respect_the_weight_threshold() -> None:
+    few = interaction_svg(_events(), min_weight=3).count("<path")
+    many = interaction_svg(_events(), min_weight=1).count("<path")
+    assert many > few
+
+
+def test_adoption_graph_links_originator_to_adopter() -> None:
+    svg = adoption_svg(_events(), size=400)
+    assert svg.count("<circle") == 4
+    # agent 2 coined "kolu" and agent 3 reused it, so agent 2 has influence
+    assert "downstream uses of its coinages" in svg
+    assert "<path" in svg
+
+
+def test_empty_event_log_yields_valid_empty_svg() -> None:
+    svg = interaction_svg([])
+    assert svg.startswith("<svg") and svg.endswith("</svg>")
+
+
+def test_write_graphs_emits_both_files(tmp_path) -> None:
+    (tmp_path / "events.jsonl").write_text(
+        "\n".join(json.dumps(e) for e in _events()) + "\n", encoding="utf-8"
+    )
+    written = write_graphs(tmp_path)
+    assert set(written) == {"interaction_graph.svg", "adoption_graph.svg"}
+    for path in written.values():
+        assert path.read_text().startswith("<svg")

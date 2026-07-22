@@ -96,7 +96,11 @@ class SimulationRunner:
         self.session = 0
         self._post_examples: dict[int, Example] = {}
         self._consecutive_channel_errors = 0
-        self._channel_error_limit = max(12, 6 * len(model_pool))
+        # Tolerance before declaring the pool dead. A single-model pool behind a
+        # bursty upstream rate limit can produce a dozen consecutive failures
+        # and then recover, so the floor is set well above that; the breaker is
+        # meant to catch an exhausted quota, not a provider hiccup.
+        self._channel_error_limit = max(30, 6 * len(model_pool))
         self._semaphore = asyncio.Semaphore(config.concurrency)
 
     # -- resume ------------------------------------------------------------

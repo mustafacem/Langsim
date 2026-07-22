@@ -166,7 +166,10 @@ def _command_models(args: argparse.Namespace) -> None:
     for model_id in candidates:
         result = probe_model(client, model_id, trials=args.trials)
         verdict = "PASS" if result.passed else "fail"
-        print(f"  [{verdict}] {model_id} ({result.successes}/{result.trials})")
+        detail = f"{result.successes}/{result.conclusive} measured"
+        if result.transport_errors:
+            detail += f", {result.transport_errors} unreachable"
+        print(f"  [{verdict}] {model_id} ({detail})")
 
 
 def _print_outcome(summary: dict[str, Any], calls: int, run_directory: Path) -> None:
