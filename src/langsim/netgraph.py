@@ -59,10 +59,33 @@ def _edge_path(x1: float, y1: float, x2: float, y2: float, cx: float, cy: float)
     return f"M{x1:.1f},{y1:.1f} Q{qx:.1f},{qy:.1f} {x2:.1f},{y2:.1f}"
 
 
+TARGET_EDGES = 260
+
+
+def _auto_threshold(pairs: Counter, target: int = TARGET_EDGES) -> int:
+    """Smallest weight cut-off that keeps the drawing legible.
+
+    Interaction networks saturate: with enough episodes nearly every pair has
+    met at least once, and drawing all of them yields a hairball that shows
+    nothing. Rather than fix an arbitrary cut-off, keep roughly `target` of the
+    heaviest edges, so the same code reads well for a 500-episode pilot and a
+    5000-episode run alike.
+    """
+    if len(pairs) <= target:
+        return 1
+    for threshold in range(1, 64):
+        if sum(1 for w in pairs.values() if w >= threshold) <= target:
+            return threshold
+    return 64
+
+
 def interaction_svg(
-    events: list[dict[str, Any]], size: int = 620, min_weight: int = 2
+    events: list[dict[str, Any]], size: int = 620, min_weight: int | None = None
 ) -> str:
-    """Undirected who-spoke-to-whom network."""
+    """Undirected who-spoke-to-whom network.
+
+    `min_weight=None` selects a threshold automatically (see `_auto_threshold`).
+    """
     agents: dict[int, int] = {}
     pairs: Counter = Counter()
     spoke: Counter = Counter()
@@ -74,6 +97,8 @@ def interaction_svg(
     if not agents:
         return "<svg xmlns='http://www.w3.org/2000/svg'></svg>"
 
+    if min_weight is None:
+        min_weight = _auto_threshold(pairs)
     cx = cy = size / 2
     pos = _layout(agents, radius=size * 0.42, cx=cx, cy=cy)
     heaviest = max(pairs.values()) if pairs else 1

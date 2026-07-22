@@ -82,3 +82,31 @@ def test_influence_concentration_is_reported_when_forms_are_adopted() -> None:
     stats = graph_stats(_events())
     assert stats["influence_top_decile_share"] is not None
     assert 0 < stats["influence_top_decile_share"] <= 1
+
+
+def test_auto_threshold_keeps_dense_graphs_legible() -> None:
+    from collections import Counter
+
+    from langsim.netgraph import TARGET_EDGES, _auto_threshold
+
+    # A saturated network: 2000 pairs with weights spread 1..20.
+    pairs = Counter({i: (i % 20) + 1 for i in range(2000)})
+    threshold = _auto_threshold(pairs)
+    kept = sum(1 for w in pairs.values() if w >= threshold)
+    assert threshold > 1
+    assert kept <= TARGET_EDGES
+
+
+def test_auto_threshold_keeps_everything_in_a_small_graph() -> None:
+    from collections import Counter
+
+    from langsim.netgraph import _auto_threshold
+
+    assert _auto_threshold(Counter({1: 1, 2: 1, 3: 5})) == 1
+
+
+def test_interaction_svg_auto_thresholds_by_default() -> None:
+    # Explicit min_weight=1 must draw at least as many edges as the default.
+    many = interaction_svg(_events(), min_weight=1).count("<path")
+    auto = interaction_svg(_events()).count("<path")
+    assert auto <= many
