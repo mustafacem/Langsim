@@ -32,6 +32,9 @@ build a PDF locally:
 ```bash
 latexmk -pdf langsim.tex     # or: pdflatex langsim.tex (run twice)
 latexmk -pdf report.tex
+# or, self-contained (fetches packages on demand):
+tectonic langsim.tex
+tectonic report.tex
 ```
 
 `report.tex` uses `longtable`, so it needs two passes to settle its column
